@@ -4,6 +4,7 @@
     python3 "valutazione sperimentale/vedi_storico.py"
     python3 "valutazione sperimentale/vedi_storico.py" --filtro caso=minervino-v1
     python3 "valutazione sperimentale/vedi_storico.py" --ultime 5 --dettagli
+    python3 "valutazione sperimentale/vedi_storico.py" --html
 """
 
 import argparse
@@ -13,7 +14,12 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
+from storico_html import documento
+
 STORICO = Path(__file__).with_name("storico.csv")
+VISTA_HTML = (
+    STORICO.resolve().parents[1] / "backend/data/compilation-audit/storico-valutazioni.html"
+)
 ASSENTE = "—"
 METRICHE = {"bleu": "BLEU", "precision": "Precision", "recall": "Recall", "f1": "F1"}
 
@@ -122,7 +128,9 @@ def main(argv=None):
                         help="filtro esatto ripetibile, anche sulle etichette senza prefisso et_")
     parser.add_argument("--ultime", type=int, metavar="N", help="mostra le ultime N prove")
     parser.add_argument("--dettagli", action="store_true",
-                        help="mostra ogni valore presente nel CSV")
+                        help="mostra ogni valore presente nel CSV nel terminale")
+    parser.add_argument("--html", type=Path, nargs="?", const=VISTA_HTML, metavar="FILE",
+                        help="genera la vista grafica HTML, con percorso facoltativo")
     args = parser.parse_args(argv)
     if args.ultime is not None and args.ultime < 1:
         parser.error("--ultime richiede un numero positivo")
@@ -145,11 +153,22 @@ def main(argv=None):
         if not separatore or colonna not in colonne:
             parser.error(f"filtro non valido: {filtro}")
         righe = [r for r in righe if r.get(colonna) == valore]
+    visibili = righe[-args.ultime:] if args.ultime else righe
+    if args.html:
+        if args.html.resolve() == args.csv.resolve():
+            parser.error("--html richiede un percorso diverso dal CSV")
+        try:
+            args.html.parent.mkdir(parents=True, exist_ok=True)
+            args.html.write_text(documento(visibili, numero), encoding="utf-8")
+        except OSError as errore:
+            print(f"Impossibile scrivere {args.html}: {errore}", file=sys.stderr)
+            return 1
+        print(args.html.resolve())
+        return 0
     if not righe:
         print(f"Nessuna prova corrispondente in {args.csv}.")
         return 0
     confronti = sviluppo(righe)
-    visibili = righe[-args.ultime:] if args.ultime else righe
     riepilogo(visibili)
     for riga in visibili:
         mostra_run(riga, confronti.get(riga["sessione"]), args.dettagli)

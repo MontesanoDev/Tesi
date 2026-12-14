@@ -1,0 +1,855 @@
+# Storia e scelte progettuali di Mapi RAG
+
+Base per i capitoli di architettura e metodologia della tesi. Ricostruito il 14 dicembre 2026 da:
+
+- `git log` (435 commit dal 27 luglio al 9 dicembre 2026) e dai tag;
+- dalla documentazione del repository: `README.md`, `STATUS.md`, `relazioni.md`, `docs/`, e i
+  documenti di architettura rimossi dal working tree ma presenti in Git (`ARCHITETTURA.md`,
+  `ARCHITETUTTURA_PROPOSTA.md`, `docs/strategia-bottom-up-compilazione.md`);
+- da commenti, test e struttura del codice.
+
+Dove una data, una motivazione o un'alternativa non si può ricostruire, il testo dice **non
+documentato**.
+
+**Nota per chi scrive i gold.** Il documento descrive che cosa fa ogni componente e perché. Non
+riporta i prompt del motore, le euristiche di compilazione, le stringhe usate come regole né
+esempi tratti dai moduli del benchmark o dai dati aziendali fittizi.
+
+---
+
+## 1. Obiettivo del sistema
+
+Chi partecipa a una gara pubblica compila moduli Word dati dall'ente (domande di partecipazione,
+dichiarazioni, elenchi) con dati già presenti in altri documenti: visure, schede aziendali,
+bandi. Il lavoro è ripetitivo e un errore può costare l'esclusione dalla gara. Anche un valore
+vero scritto nel posto sbagliato, o attribuito al soggetto sbagliato, è un errore.
+
+Mapi RAG è un prototipo di ricerca con due funzioni:
+
+1. **Chat RAG.** Risponde a domande su bando, moduli e fonti aziendali, citando i frammenti usati
+   e distinguendo ciò che è verificato da ciò che manca.
+2. **Compilazione assistita.** Produce una **bozza** del modulo Word in cui ogni valore viene da
+   una fonte verificata o da una risposta esplicita dell'utente. La provenienza resta tracciata.
+   I dati mancanti diventano domande nella chat. Il risultato è sempre una bozza da rivedere.
+
+Il principio che regge tutto il progetto è che **il modulo, le fonti e l'utente hanno autorità
+diverse**:
+
+- il modulo (FORM) dice che cosa viene chiesto, ma non prova nessun dato;
+- le fonti (SOURCE) documentano i fatti, ma non scelgono un'opzione né firmano una
+  dichiarazione;
+- l'utente (USER) prende le decisioni della pratica, ma la sua parola non è una prova
+  documentale.
+
+La tesi misura la qualità delle bozze rispetto a un riferimento atteso (gold) con metriche
+standard (sezione 6).
+
+---
+
+## 2. Architettura a componenti
+
+| Componente | Tecnologia | Responsabilità |
+|---|---|---|
+| Frontend | React 19, TypeScript, Vite, React Router; test con Vitest e Playwright | Progetti, conoscenza aziendale, impostazioni, chat con selezione dei documenti tramite `@`, stato della compilazione, download della bozza |
+| Backend | Python 3.14, FastAPI, Pydantic, SQLite (con FTS5), python-docx e lxml, pypdf | API, persistenza, ingestione, ricerca, chat, motore di compilazione, scrittura DOCX |
+| Conoscenza | SQLite e file su disco (`backend/data/`, fuori da Git) | Fonti di progetto e due basi di conoscenza globali: aziendale e generale |
+| Ricerca | FTS5 (predefinita) oppure Qdrant con embedding, tramite i retriever di LangChain | Recupero dei frammenti per la chat |
+| Modelli | Adattatore multi-fornitore; DeepSeek nelle prove reali | Pianificazione della chat, risposte, analisi del modulo, dialogo, verifiche semantiche |
+| Laboratorio di valutazione | `valutazione sperimentale/` (istanza separata, dati isolati) | Esecuzione delle run, valutazione, storico |
+
+### 2.1 Basi di conoscenza
+
+- **Fonti di progetto:** documenti caricati in un progetto (bando, disciplinare, avvisi). Servono
+  solo a quel progetto.
+- **KB aziendale** (globale, categoria `company`): visure, schede, dati societari condivisi da
+  tutti i progetti.
+- **KB generale** (globale, categoria `general`): conoscenza tecnica e normativa. Da sola non
+  basta a verificare un fatto personale o aziendale.
+- **Moduli:** caricati a parte, con ruolo `form` (dal 3 ottobre). Si possono consultare in chat,
+  ma non entrano mai come prove fattuali.
+- **Bozze generate:** non vengono indicizzate come fonti. Altrimenti una proposta del sistema
+  diventerebbe la prova di se stessa.
+
+Le fonti accettano PDF, TXT e Markdown, fino a 20 MB per file. Il testo viene diviso in frammenti
+di circa 1.200 caratteri, sovrapposti di 200. Ogni frammento conserva progetto, ambito (`scope`) e
+categoria.
+
+### 2.2 Chat RAG
+
+1. A ogni turno il modello produce un piano strutturato (`TurnPlan`): risposta diretta, ricerca,
+   avvio o ripresa di una compilazione, risposta a un chiarimento, pausa, export.
+2. La ricerca ha tre bersagli. `form` cerca nei moduli. `source` cerca nelle fonti fattuali.
+   `mixed` ricava prima i requisiti dal modulo, poi cerca i valori nelle fonti, tenendo separati
+   i due contesti fino alla risposta.
+3. Il recupero usa FTS5, che funziona subito, oppure Qdrant con un modello di embedding
+   (BGE-M3 su Ollama di default dal 1° ottobre). Qdrant può girare locale o remoto. Entrambi
+   passano dall'interfaccia comune dei retriever LangChain. I risultati di più query vengono
+   fusi e ampliati con i frammenti vicini, filtrati per progetto, ruolo e ambito, e riletti dalla
+   fonte corrente.
+4. La risposta deve citare le evidenze. Il backend controlla gli identificativi delle citazioni e
+   il ruolo dei documenti citati.
+
+```mermaid
+flowchart TD
+    M[Messaggio dell'utente, con eventuale @documento] --> P[Piano del turno, LLM]
+    P -->|risposta diretta| R0[Risposta senza ricerca]
+    P -->|ricerca| T{Bersaglio}
+    T -->|form| QF[Query sui moduli]
+    T -->|source| QS[Query sulle fonti di progetto e sulle KB]
+    T -->|mixed| QM[Requisiti dal modulo, poi query sulle fonti]
+    QF --> RET[Retriever LangChain: FTS5 oppure Qdrant con BGE-M3]
+    QS --> RET
+    QM --> RET
+    RET --> F[Fusione dei risultati, frammenti vicini, filtro per progetto, ruolo e ambito]
+    F --> G[Generazione con citazioni, LLM]
+    G --> V[Controllo backend di citazioni e ruoli]
+    V --> A[Risposta con evidenze; il mancante è dichiarato]
+    P -->|compila @modulo.docx| C[Sessione di compilazione, sezione 2.3]
+```
+
+### 2.3 Pipeline di compilazione
+
+La compilazione **non usa il RAG per trovare i valori** (ADR-04). Il percorso è questo:
+
+1. **Originale e catalogo.** Il DOCX resta immutabile, con il suo hash. Un parser strutturale ne
+   ricava un catalogo JSON: blocchi, paragrafi e tabelle in ordine, e le **posizioni
+   compilabili** (candidati), ognuna con un ID stabile e il contesto in cui compare (ADR-03).
+2. **Corpus delle fonti.** Le fonti autorizzate (progetto e KB) vengono caricate intere, entro un
+   budget. Se lo superano, la sessione fallisce dichiarando il motivo: nessun troncamento
+   silenzioso.
+3. **Analisi.** Il modello riceve catalogo e fonti e propone fatti, legami fra soggetti e ruoli,
+   condizioni di applicabilità, gruppi di scelta e valori, tutti con citazioni letterali. Dal 24
+   ottobre l'analisi è divisa in sezioni, e ogni sezione vede comunque il modulo intero (ADR-05).
+4. **Verifica.** Il backend accetta una proposta solo se le citazioni corrispondono alle fonti
+   rilette dall'archivio e se soggetto, ruolo e condizioni sono coerenti. Le scelte e le
+   dichiarazioni richiedono un'autorizzazione dell'utente. Il resto resta in attesa, sospeso o
+   respinto, con un motivo (ADR-02).
+5. **Dialogo.** Un «narratore» riassume lo stato e pone le domande ammesse. Le risposte
+   dell'utente passano da una «guardia» che controlla che rispondano davvero a quella domanda.
+   Le decisioni già contenute nella richiesta iniziale vengono registrate come ricevute dopo una
+   verifica (ADR-06).
+6. **Export.** Su richiesta esplicita il backend rilegge le fonti, rivalida lo stato finale e
+   scrive i valori ammessi in una **nuova copia** dell'originale. Produce anche un report con
+   l'esito di ogni destinazione (ADR-07, ADR-08).
+
+```mermaid
+flowchart TD
+    U[Utente: richiesta di compilazione di @modulo.docx] --> S[Sessione di compilazione: originale e hash]
+    S --> PAR[Parser strutturale]
+    PAR --> CAT[Catalogo JSON: blocchi, candidati, ID stabili]
+    KB[Fonti autorizzate: progetto e KB] --> COR[Corpus SOURCE intero entro budget]
+    CAT --> SEG[Analisi per sezioni; ogni sezione con il modulo intero]
+    COR --> SEG
+    SEG --> LLM[LLM propone fatti, legami, condizioni, valori con citazioni]
+    LLM --> VAL[Backend verifica citazioni, soggetto, ruolo, condizioni, autorizzazioni]
+    VAL --> ST[Stato persistito: accettati, in attesa, sospesi, respinti]
+    ST --> NAR[Narratore: sintesi e domande]
+    NAR --> CH[Chat]
+    CH --> GU[Guardia: la risposta riguarda la domanda?]
+    GU --> REC[Ricevute USER e nuovo stato derivato]
+    REC --> ST
+    CH -->|consenso esplicito all'export| FIN[Rilettura fonti e validazione finale]
+    ST --> FIN
+    FIN --> REN[Renderer deterministico sulla copia dell'originale]
+    REN --> OUT[Bozza DOCX e report per destinazione]
+```
+
+### 2.4 Interazione con l'utente
+
+- **Ripresa.** La sessione è persistente: si può riprendere dopo una pausa o un errore. Un lease
+  impedisce modifiche concorrenti; dopo un crash scade in 25–34 minuti.
+- **Senza checklist.** L'utente risponde in linguaggio naturale nella chat. Il 12 ottobre la
+  revisione con checklist è stata sostituita dalla conversazione.
+- **Ambito delle risposte.** Una risposta vale solo per la domanda attiva. Un dato dato
+  dall'utente resta USER e non diventa SOURCE.
+- **Modifiche mirate.** Dal 3 novembre l'utente può modificare valori già proposti, sempre
+  attraverso la guardia.
+- **Stato visibile.** L'interfaccia mostra stati reali (analisi, verifica, preparazione del DOCX,
+  attesa di chiarimenti, bozza completa o incompleta), senza percentuali.
+
+### 2.5 Export
+
+- **Scrittura.** Il renderer parte sempre dall'originale e scrive solo nelle posizioni del
+  catalogo. Prestampato, stili, tabelle e altre parti del pacchetto restano intatti.
+- **Avviso.** In testa alla bozza aggiunge una riga che la dichiara non verificata.
+- **Firme.** Le firme non vengono mai scritte (ADR-09).
+- **Caselle.** Si scrivono solo le forme supportate (ADR-11).
+- **Report.** Accompagna ogni bozza e riporta per ogni destinazione valore, provenienza,
+  citazioni ed esito.
+
+---
+
+## 3. Modelli e fornitori
+
+### 3.1 Fornitori supportati
+
+- **Generazione:** OpenAI, Anthropic, Google, DeepSeek, Mistral, xAI, Groq, OpenRouter, Ollama e
+  servizi compatibili con le API OpenAI (dal 26 settembre).
+- **Configurazione:** le chiavi si inseriscono nell'interfaccia e vengono salvate cifrate; il
+  file `.env` non serve.
+- **Modello per progetto:** ogni progetto può scegliere il proprio modello.
+
+### 3.2 Modelli usati davvero
+
+| Uso | Modello | Fonte |
+|---|---|---|
+| Prime risposte RAG (agosto) | DeepSeek | commit del 3 agosto |
+| Prove locali | Gemma (`gemma4:e2b`) e Qwen3 1.7B su Ollama | `STATUS.md`: Gemma ometteva parti dello schema e le proposte venivano scartate; Qwen3 resta un profilo di riserva non valutato |
+| Compilazione e valutazione da ottobre | DeepSeek `deepseek-flash` (profilo «DeepSeek v4») | `relazioni.md`, `docs/diagnosi-deepseek-universita-2026-12-09.md`, storico |
+| Server DeepSeek dell'università (9 dicembre) | `deepseek-v4.1` | sulle richieste grandi è scaduto il timeout; funziona su un caso sintetico |
+| Embedding | BGE-M3 su Ollama (1024 dimensioni), predefinito dal 1° ottobre; alternative OpenAI, Mistral o compatibili | `README.md`, `STATUS.md` |
+
+### 3.3 Parametri per fase (profilo attuale)
+
+| Fase | Ragionamento (solo DeepSeek) | Temperatura |
+|---|---|---|
+| Analisi del modulo (per sezioni) | acceso, sforzo basso; uscita fino a 49.152 token. Un interruttore di misura, aggiunto l'11/12, lo spegne | 0,1 |
+| Narratore (sintesi e domande) | spento | 0,1 |
+| Guardia delle risposte utente | spento | 0 |
+| Registro delle decisioni iniziali: proponente | acceso dall'11/12, sforzo basso; prima spento | 0 |
+| Pianificazione della chat, requisiti, pianificazione delle ricerche | spento | 0,1 |
+| Risposta RAG, estrazione dei fatti del bando, bozze Markdown | spento | 0,1 |
+
+Con fornitori diversi da DeepSeek il parametro di ragionamento non viene inviato. Su Google, xAI
+e OpenRouter non viene inviata la temperatura. Su Ollama si usa l'API nativa, con schema JSON e
+finestra di contesto configurabile.
+
+### 3.4 Perché DeepSeek
+
+**Non documentato.** Né i commit né i documenti spiegano la scelta iniziale del 3 agosto. Restano
+solo tre fatti:
+
+- i modelli locali provati non reggevano la compilazione;
+- il server dell'università è andato in timeout sulle richieste grandi (9 dicembre);
+- l'11 dicembre, nella sessione di lavoro (non in Git), è stata presa la decisione di usare per
+  la valutazione l'API ufficiale `api.deepseek.com` e non un servizio compatibile.
+
+Anche la motivazione del ragionamento acceso nell'analisi è solo indiretta. Nella serie dell'11
+dicembre, con una run per caso, spegnerlo riduceva il costo ma anche la F1 media (ADR-13).
+
+### 3.5 Costi indicativi
+
+Le stime usano tariffe costanti scritte nel codice del laboratorio come «stima prudente» di
+dicembre 2026: $0,30 per milione di token in ingresso senza cache, $0,006 con cache, $1,20 in
+uscita. Le tariffe non vengono registrate nelle run e qui non sono verificate sul listino
+ufficiale: i costi sono stime, non fatture.
+
+- **Casi piccoli** (51–115 destinazioni), 28 run dell'11 dicembre: costo medio per serie e caso
+  da $0,03 a $0,09, token medi da circa 140.000 a 375.000 per run.
+- **Moduli grandi:** una prova esplorativa del 9 dicembre ha registrato circa 531.000 token per
+  sessione.
+- **Totale delle 28 run dell'11 dicembre:** circa $1,46.
+
+---
+
+## 4. Cronologia
+
+Le date sono quelle dei commit e dei tag. Molto codice è stato sviluppato in branch e worktree
+separati e poi recuperato in commit di «salvataggio»: la data del commit può quindi essere
+successiva a quella del lavoro.
+
+### 4.1 Fasi del progetto
+
+| Periodo | Fase |
+|---|---|
+| 27 lug – 6 ago | Fetta verticale RAG: ingestione, recupero con evidenze, risposte con DeepSeek, conversazioni, fatti del bando con revisione umana, bozze Markdown, KB aziendale condivisa |
+| 17 ago – 1 set | Semplificazione della conoscenza aziendale e dell'area di lavoro; tag `v0.1.0` (27 ago) |
+| 19 – 26 set | Prima compilazione DOCX assistita con validatori e campi protetti (tag `v0.2.0`, 19 set); fornitori configurabili; compilazione in una sola richiesta e prova di Gemma locale (26 set) |
+| 30 set – 2 ott | Qdrant, embedding Ollama e retriever LangChain; BGE-M3 predefinito; pianificazione della chat con il modello; tag `vector` (2 ott) |
+| 3 – 9 ott | Moduli separati dalle fonti; rimozione della compilazione a gruppi; sessione di compilazione persistente V1 con chiarimenti; esperimenti di compilazione globale; prima potatura (tag `demo-baseline-20261009`) |
+| 10 – 13 ott | Catalogo strutturale condiviso; proposta globale in una chiamata (contratti da V2 a V12); compilazione globale predefinita in chat (12 ott); revisione in conversazione; caselle Word native (V11, 13 ott) |
+| 14 – 16 ott | Documentazione per i relatori; congelamento del benchmark Minervino V1 (tag `baseline-minervino-v1-20261016`); proposta di architettura |
+| 17 – 22 ott | Residui V12; indagine architetturale preregistrata (20 ott); V13 e V14 provate e non adottate subito (21 ott); criteri di conclusione congelati su decisione dell'utente (21 ott); dialogo P3 e generazione per sezioni (22 ott) |
+| 23 – 27 ott | Sprint e salvataggio del working tree (23 ott); compilazione per sezioni predefinita (24 ott); protezione dei rami del modulo (25 ott); caselle testuali (26–27 ott). Molti candidati provati e poi annullati con revert |
+| 28 – 31 ott | Audit del narratore, test manuali, campagna E2E con DeepSeek reale (30 ott); stabilizzazione strutturale (recuperi mirati, clausole, sospensioni, omissioni); promozione R2 dell'app (31 ott) |
+| 3 – 5 nov | Conversazione incrementale con modifiche controllate (3 nov); verifica del soggetto (4 nov); profilo `sezioni-2026-11-05` |
+| 8 – 11 nov | Branch di salvataggio; promozione R3 e R3.1 (11 nov) |
+| 9 – 14 dic | Visualizzatore dello storico (9 dic); prove con il server dell'università; benchmark gold a sei casi, laboratorio via API, 28 run, errata V1.1 delle equivalenze, analisi e piano (11–14 dic) |
+
+### 4.2 Versioni del motore di compilazione
+
+| Versione | Data | In sintesi |
+|---|---|---|
+| Compilazione DOCX in una chiamata | 19 set – 9 ott | Selezione delle fonti per budget, proposte validate; poi rimossa |
+| CompilationSession V1 | 6 – 7 ott | Sessione persistente, risoluzione per candidato con ricerca mirata nelle fonti, chiarimenti raggruppati |
+| Proposta globale V2–V12 | 10 – 13 ott | Catalogo condiviso, corpus intero, fatti e condizioni condivisi, legami persona-ruolo, caselle (V11), omissioni dichiarate (V12) |
+| Backend V13 | 21 ott | Recupero di omissioni fattuali; `backend_revision` 13 |
+| V14 | 21 ott | L'assenso a un ramo non autorizza le dichiarazioni del ramo |
+| P3 | 22 ott | Dialogo con stato delle decisioni, guardia semantica, decisioni dal primo messaggio |
+| Profilo `sezioni-2026-10-24` | 24 ott | Analisi per sezioni con modulo intero; predefinito |
+| `sezioni-2026-10-25` | 25 ott | Protezione dei rami del modulo; dal 26 ott caselle testuali |
+| `sezioni-2026-10-30` | 30 ott | Recupero mirato, clausole identificabili, sospensioni con causa |
+| `sezioni-2026-11-05` | 5 nov | Profilo attuale |
+| Modifiche dell'11 dic | 11 dic | Puntini come segnaposto, registro iniziale con ragionamento, seconda lettura della richiesta; non committate |
+
+**Versioni dell'app:** R2 (31 ottobre), R3 e R3.1 (11 novembre). Non è verificato che R3.1
+coincida con il codice del working tree valutato l'11 dicembre.
+
+---
+
+## 5. Registro delle decisioni (ADR)
+
+### ADR-01. Tre autorità distinte: modulo, fonti, utente
+
+- **Periodo:** principio presente dalla fetta verticale («risposte fondate su evidenze», agosto);
+  formalizzato in `ARCHITETTURA.md` (13 ottobre) e nel `README`.
+- **Contesto:** un modello generativo tende a usare un'etichetta del modulo come se fosse un dato,
+  o un dato vero nel ramo sbagliato.
+- **Decisione:**
+  - il modulo descrive cosa viene chiesto;
+  - le fonti documentano i fatti;
+  - l'utente prende le decisioni.
+
+  La provenienza di ogni valore resta registrata. Una conferma dell'utente può autorizzare un
+  valore documentato in un ramo; il valore resta SOURCE, la conferma resta USER.
+- **Alternative:** non documentato.
+- **Conseguenze:**
+  - vantaggio: tracciabilità e meno dati inventati;
+  - limite: più domande all'utente e minore copertura automatica.
+- **Stato:** in vigore.
+
+### ADR-02. «Il modello propone, il backend verifica»
+
+- **Data:** 19 settembre 2026 (prima compilazione DOCX con validazione); ribadita in ogni
+  versione successiva.
+- **Contesto:** un modello può inventare valori, destinazioni o citazioni.
+- **Decisione:**
+  - il modello non scrive mai il Word: propone associazioni fra posizioni, significati e fatti;
+  - il backend valida schema JSON, citazioni letterali, provenienza, soggetto, ruolo e
+    condizioni, e materializza solo ciò che ha ammesso.
+- **Alternative:**
+  - un revisore LLM al posto dei controlli: considerato, `strategia-bottom-up-compilazione.md`
+    lo esclude senza un'alternativa verificata;
+  - riparazioni automatiche delle proposte: rimosse il 4 ottobre.
+- **Conseguenze:**
+  - vantaggio: nessun valore errato o indebito nelle 28 run dell'11 dicembre (precision 1 dove
+    definita), contando con le equivalenze V1.1 definite dopo le run;
+  - limite: controlli in gran parte letterali, quindi un dato vero può comunque finire sul soggetto
+    sbagliato (`docs/mappa-progetto.md`);
+  - rischio: regole di verifica nate su casi specifici, che riducono la copertura su moduli
+    diversi (sezione 7).
+- **Stato:** in vigore.
+
+### ADR-03. Catalogo strutturale dei candidati con ID stabili
+
+- **Data:** 10 ottobre 2026 (catalogo condiviso). Le due rappresentazioni del DOCX sono descritte
+  dal 13 ottobre.
+- **Contesto:**
+  - il primo percorso scopriva le posizioni scrivibili a ogni chiamata;
+  - gli embedding non dicono *dove* scrivere: sapere che un frammento parla di un certo dato non
+    individua la cella del suo valore.
+- **Decisione:**
+  - una rappresentazione **documentale** (testo e frammenti per la chat);
+  - una **strutturale**: catalogo di blocchi, contesti e candidati, con ID derivati dalla
+    posizione nel documento, stabili per lo stesso originale (hash).
+
+  Il modello può citare solo ID esistenti. Il catalogo ha limiti espliciti (400 candidati, 200.000
+  caratteri) e non omette testo.
+- **Alternative:**
+  - posizioni scoperte da ogni chiamata (percorso precedente);
+  - ricerca vettoriale per campo.
+
+  I motivi del confronto sono in `docs/strategia-bottom-up-compilazione.md`.
+- **Conseguenze:**
+  - vantaggio: scritture solo in posizioni note; allineamento esatto con il gold, che usa gli
+    stessi ID;
+  - limite: ciò che il parser non vede (immagini, intestazioni e piè di pagina, caselle disegnate)
+    non è compilabile né valutabile;
+  - rischio: il gold, generato con lo stesso parser, ne eredita gli errori.
+- **Stato:** in vigore.
+
+### ADR-04. Nella compilazione le fonti vanno intere al modello, non tramite RAG
+
+- **Data:** 8–12 ottobre 2026 (proposta globale, poi predefinita); dal 29 ottobre una sessione
+  oltre budget fallisce con il motivo.
+- **Contesto:**
+  - la sessione V1 cercava le fonti per ogni candidato, al massimo 12 per richiesta;
+  - era lenta: circa 150 s per la mappa e i primi 12 candidati nella misura del 10 ottobre;
+  - faceva domande ripetute e moltiplicava le rappresentazioni.
+
+  Un percorso precedente selezionava le fonti per budget, a quote fisse per tipo.
+- **Decisione:**
+  - tutto il corpus autorizzato (progetto, KB aziendale e generale) va nell'analisi, entro
+    100.000 caratteri di testo delle fonti;
+  - le fonti vengono rilette dall'archivio, mai dalla risposta del modello;
+  - nessun troncamento implicito: oltre budget la sessione si ferma.
+
+  L'utente ha confermato la direzione a chiamata unica il 10 ottobre.
+- **Alternative:**
+  - ricerca mirata per campo (V1, superata);
+  - selezione per budget delle fonti (percorso DOCX iniziale, rimosso).
+- **Conseguenze:**
+  - vantaggi: nessun errore di recupero; il modello vede tutte le prove; la cache del fornitore
+    riduce il costo del prefisso ripetuto;
+  - limiti:
+    - una KB più grande del budget non è supportata;
+    - il RAG resta solo nella chat e non viene valutato nella compilazione;
+    - costo in token proporzionale alle fonti, ripetuto in ogni sezione.
+- **Stato:** in vigore.
+
+### ADR-05. Analisi per sezioni, ognuna con il modulo intero
+
+- **Data:** 22 ottobre (P3), predefinita il 24 ottobre su decisione dell'utente.
+- **Contesto:** nell'analisi in una sola chiamata, sui moduli grandi, il ragionamento consumava
+  gran parte dell'uscita: troncamenti e JSON non validi (diagnosi del 22 ottobre).
+- **Decisione:**
+  - il catalogo viene diviso in sezioni secondo questa regola di partizione
+    (`compilation_segments.py`, `resilient_partition`):
+    - **unità indivisibili:** i candidati dello stesso blocco (una tabella è un blocco unico),
+      quelli che condividono un paragrafo d'ancoraggio e quelli della stessa regione d'opzione
+      riconosciuta dal backend restano insieme, in ordine di documento;
+    - **obiettivo:** max(60, ⌈totale/8⌉) candidati per sezione; un'unità più grande
+      dell'obiettivo non viene spezzata;
+    - **taglio ai titoli:** si chiude la sezione quando l'unità successiva farebbe superare
+      l'obiettivo, oppure prima di un titolo in grassetto se la sezione ha già almeno metà
+      dell'obiettivo;
+    - **coda unita:** una sezione più piccola di un quarto dell'obiettivo si unisce alla
+      precedente, se l'unione resta entro l'obiettivo;
+    - al massimo 3 sezioni in parallelo. Il limite di 6 sezioni da 60 candidati valeva per la
+      partizione della prima revisione, non per il profilo attuale;
+  - ogni sezione riceve il modulo intero e tutte le fonti, ma propone solo per le proprie
+    destinazioni;
+  - le parti valide vengono unite e rivalidate;
+  - una sola ripetizione per sezione e un recupero mirato delle proposte respinte (dal 30
+    ottobre).
+- **Alternative:**
+  - restare monolitica;
+  - usare le sezioni solo per i moduli a rischio, con un criterio a priori sul numero di
+    posizioni: respinto il 22 ottobre perché sbagliava proprio sui moduli grandi;
+  - usarle solo dopo un troncamento effettivo.
+
+  Per il rifiuto dell'ultima alternativa: non documentato.
+- **Conseguenze:**
+  - vantaggio: niente troncamenti globali;
+  - limiti: da 3,9 a 5 volte i token, senza un guadagno di copertura dimostrato alla data della
+    decisione; i tempi crescono con il numero di sezioni.
+- **Stato:** in vigore. Il profilo canonico vive in `compilation_profile.py`. Le sessioni
+  esistenti conservano i propri flag e un interruttore di emergenza lato server ripristina il
+  percorso storico.
+
+### ADR-06. Compilazione iterativa con domande nella chat
+
+- **Data:**
+  - sessione persistente V1: 6–7 ottobre;
+  - revisione in conversazione: 12 ottobre;
+  - dialogo P3 e guardia: 22 ottobre;
+  - registro delle decisioni iniziali: tra il 16 e il 23 ottobre (primo commit nel salvataggio
+    del 23);
+  - conversazione incrementale: 3 novembre.
+- **Contesto:**
+  - il relatore ha chiesto una compilazione iterativa perché il percorso a un colpo non era
+    soddisfacente (`STATUS.md`);
+  - la checklist risultava poco naturale;
+  - le decisioni già scritte nel primo messaggio venivano richieste di nuovo.
+- **Decisione:**
+  - lo stato della pratica vive in una sessione persistente, con revisioni;
+  - un narratore riassume e pone solo le domande ammesse dal backend;
+  - una guardia semantica verifica che ogni risposta riguardi la domanda attiva;
+  - le decisioni del primo messaggio diventano ricevute solo dopo la stessa verifica;
+  - nessun ciclo autonomo: passi limitati e input dell'utente espliciti.
+- **Alternative:**
+  - checklist o editor (sostituiti il 12 ottobre);
+  - un solo classificatore del turno senza guardia: superato dal contratto `TurnPlan` più la
+    guardia.
+- **Conseguenze:**
+  - vantaggio: le scelte restano dell'utente;
+  - limiti: più chiamate e più latenza; il dialogo ha una propria classe di errori (domande
+    ripetute, risposte rifiutate).
+- **Stato:** in vigore.
+
+### ADR-07. Si modifica lo stato, il Word si rigenera dall'originale
+
+- **Data:** ottobre 2026, guida della sessione V1 (6 ottobre).
+- **Contesto:** reinterpretare a ogni turno una bozza già scritta come se fosse il modello
+  accumula errori e perde la provenienza.
+- **Decisione:**
+  - ogni versione della bozza è generata da originale più stato, con un renderer deterministico;
+  - una bozza non diventa mai template né fonte.
+- **Alternative:** non documentato.
+- **Conseguenze:**
+  - vantaggio: bozze riproducibili;
+  - limite: le modifiche fatte a mano su una bozza non tornano nello stato.
+- **Stato:** in vigore.
+
+### ADR-08. Export solo su consenso esplicito; mai proposte sospese
+
+- **Data:** consenso alla bozza dal 12–13 ottobre; veto API generale il 23 ottobre.
+- **Contesto:** una bozza esportata durante un chiarimento o con proposte non revisionate sarebbe
+  stata letta come definitiva.
+- **Decisione:**
+  - l'export richiede un consenso esplicito e può essere parziale;
+  - proposte sospese o non revisionate non vengono mai esportate;
+  - prima dell'export, rilettura delle fonti e rivalidazione.
+- **Alternative:** non documentato.
+- **Conseguenze:**
+  - vantaggio: nessun dato non verificato nel DOCX;
+  - limite: bozze parziali più vuote.
+- **Stato:** in vigore.
+
+### ADR-09. Firme protette
+
+- **Data:** 19 settembre 2026.
+- **Contesto:** una firma è un atto della persona, non un dato.
+- **Decisione:**
+  - le destinazioni riconosciute come firma (dalla struttura o dall'etichetta) non vengono mai
+    scritte;
+  - il blocco firma del modulo resta intatto.
+- **Alternative:** non documentato.
+- **Conseguenze:**
+  - vantaggio: nessuna sottoscrizione automatica;
+  - limite: il riconoscimento dipende dalle etichette, quindi una firma non riconosciuta resta
+    una posizione come le altre (protetta dalle altre verifiche).
+- **Stato:** in vigore.
+
+### ADR-10. Nessun segno di scelta scritto come testo senza conferma
+
+Riguarda, per esempio, una X in una cella di tabella.
+
+- **Data:** 19 settembre 2026 (stesso validatore delle firme).
+- **Contesto:**
+  - in molti moduli la scelta si esprime scrivendo un segno o un «sì/no» in una cella;
+  - è una scelta o una dichiarazione, non un dato documentabile.
+- **Decisione:** un valore che equivale a un segno di scelta o a una risposta sì/no viene
+  trattato come scelta, dichiarazione o firma, e non si scrive automaticamente senza conferma
+  esplicita dell'utente.
+- **Alternative:** non documentato.
+- **Conseguenze:**
+  - vantaggio: nessuna dichiarazione implicita;
+  - limite: le tabelle a crocette restano vuote anche quando l'utente ha deciso, se la decisione
+    non arriva per la destinazione specifica.
+- **Stato:** in vigore.
+
+### ADR-11. Caselle di spunta: prima catalogate e non scritte, poi solo forme supportate
+
+- **Date:**
+  - 10 ottobre: catalogate ma non scritte, `checkbox_write_supported=false`;
+  - 13 ottobre: caselle native di Word nella compilazione globale (V11);
+  - 26–27 ottobre: caselle testuali con marcatore ASCII iniziale.
+- **Contesto:**
+  - una casella è una scelta e cambiarne lo stato in modo sbagliato è un errore grave;
+  - le forme in uso sono molte: controlli di contenuto, campi legacy, simboli, testo.
+- **Decisione:**
+  - si scrivono solo le forme riconosciute con certezza, cioè i controlli nativi e un marcatore
+    testuale semplice;
+  - la selezione richiede gruppo del modulo, applicabilità e scelta verificata dell'utente: le
+    fonti da sole non spuntano una casella;
+  - simboli, glifi e caselle disegnate seguono il percorso testuale o restano invariati.
+- **Alternative:** supporto universale (escluso esplicitamente).
+- **Conseguenze:**
+  - vantaggio: nessuno stato di casella inventato;
+  - limiti:
+    - i moduli con caselle disegnate come testo non si compilano;
+    - incoerenza documentale: il catalogo di base dichiara ancora `checkbox_write_supported=false`,
+      mentre il motore globale lo imposta a vero. Il generatore dei gold legge il primo valore e
+      lo annota.
+
+  Su richiesta dei relatori le caselle restano comunque nel punteggio.
+- **Stato:** parzialmente superata: la scrittura c'è, ma solo per le forme supportate.
+
+### ADR-12. Una conferma di ramo non autorizza le dichiarazioni del ramo (V14)
+
+- **Data:** 21 ottobre 2026 (candidata), poi nel profilo predefinito.
+- **Contesto:** una sola ricevuta che confermava il ramo (per esempio la forma giuridica del
+  concorrente) faceva esportare i dati contenuti nelle clausole d'opzione di quel ramo, comprese
+  le dichiarazioni.
+- **Decisione:** un valore dentro una regione d'opzione (casella o glifo, paragrafo e tabella
+  adiacente) richiede l'assenso esplicito alla domanda del backend che riporta la clausola
+  integrale (consenso procedurale).
+- **Alternative:** sblocco dalla sola condizione ancorata, respinto perché ereditava il difetto.
+- **Conseguenze:**
+  - vantaggio: nessuna dichiarazione implicita;
+  - limite: costo di dialogo non misurato (dichiarato nel rapporto); copertura minore.
+- **Stato:** in vigore. È la radice della regola D (ADR-16).
+
+### ADR-13. Scelta di DeepSeek e del ragionamento
+
+- **Data:**
+  - DeepSeek: dal 3 agosto;
+  - `deepseek-flash` con ragionamento basso nell'analisi: già nelle misure del 22 ottobre;
+  - API ufficiale per la valutazione: 11 dicembre.
+- **Contesto:**
+  - modelli locali insufficienti;
+  - il server dell'università è andato in timeout sulle richieste grandi;
+  - serviva un fornitore unico e misurabile per la serie di valutazione.
+- **Decisione:**
+  - DeepSeek come fornitore delle prove reali;
+  - ragionamento acceso, sforzo basso, solo nell'analisi del modulo e, dall'11 dicembre, nel
+    proponente del registro iniziale;
+  - spento nelle chiamate brevi di dialogo, guardia e chat.
+- **Alternative:**
+  - Gemma e Qwen locali;
+  - server DeepSeek dell'università;
+  - ragionamento spento nell'analisi: provato l'11 dicembre (una run per caso). Costo medio circa
+    −38%, F1 media da 0,42 a 0,34; i tempi non sono confrontabili perché quelle run erano
+    parallele. Non adottato.
+
+  La motivazione della scelta iniziale di DeepSeek: non documentato.
+- **Conseguenze:**
+  - vantaggio: costo basso per modulo;
+  - limiti: i risultati valgono per un solo modello; dipendenza da un fornitore esterno; prezzi
+    stimati da fonti di terzi.
+- **Stato:** in vigore.
+
+### ADR-14. Regola A: la richiesta iniziale non spunta caselle
+
+Riguarda le caselle di qualità o di forma di partecipazione.
+
+- **Data:** non documentato. Il registro delle decisioni iniziali è comparso tra il 16 e il 23
+  ottobre; il modulo che deriva le domande si dichiara «agenda, mai autorizzazione».
+- **Contesto:** la richiesta iniziale dell'utente può già dire come partecipa l'azienda.
+- **Decisione:**
+  - la richiesta iniziale può confermare condizioni e liberare i dati che ne dipendono;
+  - non seleziona caselle né concede le autorizzazioni procedurali delle opzioni;
+  - per spuntare serve una scelta verificata destinazione per destinazione.
+- **Alternative:** far spuntare la casella di qualità dalla richiesta iniziale e autorizzarne
+  l'opzione. È stata proposta l'11 dicembre ed è in attesa di decisione.
+- **Conseguenze:**
+  - vantaggio: nessuna scelta dedotta;
+  - limite: le caselle e i dati sotto l'opzione restano vuoti anche quando la richiesta è chiara.
+    È la causa principale di recall persa sui casi di sviluppo, secondo la diagnosi dell'11
+    dicembre.
+- **Stato:** in vigore; da decidere.
+
+### ADR-15. Regola B: la data della domanda si chiede ma non si scrive
+
+- **Data:** non documentato. Probabilmente con il dialogo P3 del 22 ottobre, che introduce la data
+  corrente nel dialogo.
+- **Contesto:** luogo e data sono decisioni della pratica, non dati delle fonti.
+- **Decisione:**
+  - la domanda su luogo e data viene posta e la risposta registrata come decisione, ma non scritta
+    nel DOCX;
+  - la domanda nasce solo da alcune formulazioni dell'etichetta del modulo, quindi in altri
+    moduli non viene posta.
+- **Alternative:** scrivere la risposta e riconoscere più formulazioni (proposta dell'11
+  dicembre). Motivazione della regola: non documentato.
+- **Conseguenze:** campi data sempre vuoti nelle bozze.
+- **Stato:** in vigore; da decidere.
+
+### ADR-16. Regole C e D: dati della società nella clausola del sottoscrittore; dichiarazione CCIAA
+
+- **Data:**
+  - C deriva dalla sicurezza d'attribuzione K3 (tra il 16 e il 23 ottobre) e dalla verifica del
+    soggetto (4 novembre);
+  - D deriva da V14 (21 ottobre).
+- **Contesto:**
+  - un dato vero attribuito al soggetto sbagliato è un errore critico;
+  - un'iscrizione dentro una dichiarazione è un'attestazione.
+- **Decisione:**
+  - **C:** nella clausola che identifica la persona che sottoscrive, i dati della società (sede,
+    partita IVA, PEC) vengono respinti, perché la riga è attribuita alla persona;
+  - **D:** i dati di iscrizione camerale contenuti in una dichiarazione si scrivono solo dopo il
+    consenso esplicito alla dichiarazione.
+- **Alternative:** non documentato. L'11 dicembre è stata chiesta all'utente la scelta fra
+  cambiarle o mantenerle.
+- **Conseguenze:**
+  - vantaggio: nessuna attribuzione errata;
+  - limite: campi lasciati vuoti che il gold si aspetta compilati.
+- **Stato:** in vigore; da decidere.
+
+### Decisioni minori
+
+| Decisione | Data | Note |
+|---|---|---|
+| SQLite e FTS5 come archivio e ricerca predefinita | ago 2026 | Funziona senza servizi esterni |
+| Qdrant e LangChain per la ricerca semantica | 30 set | Motivazione della scelta: non documentato |
+| BGE-M3 come embedding predefinito | 1 ott | Motivazione: non documentato. Cambiare modello richiede un nuovo indice |
+| Moduli archiviati con ruolo `form`, separati dalle fonti | 3 ott | Un modulo non è mai una prova |
+| Bersagli `form`/`source`/`mixed` nella chat | ott (giorno non verificato) | Contesti separati fino alla risposta |
+| Rimozione della compilazione a gruppi e delle riparazioni automatiche | 4 ott | Un solo percorso |
+| Rimozione della API DOCX a chiamata unica | 9 ott | Restano storico e download |
+| Instradamento semantico unico per chat e compilazione (`TurnPlan`) | 10 ott | Niente secondo classificatore |
+| Selezione dei documenti con `@` | ott (giorno non verificato) | Un riferimento alla volta; un originale per sessione |
+| Chiavi AI configurate dall'interfaccia e salvate cifrate | 26 set (cifratura: data non verificata) | `.env` non necessario |
+| Profilo di compilazione con flag di revisione per sessione | 24 ott | Le vecchie sessioni non migrano; interruttore di emergenza |
+| Un solo nuovo tentativo del narratore, poi sintesi ridotta | ott (candidata del 23 ott non adottata subito; adozione: data non verificata) | Limita i costi dei guasti |
+| Report con un esito strutturato per destinazione | 30 ott | Base della valutazione per campo |
+| Ogni sospensione ha una causa verificabile e una via di risoluzione | 30 ott | |
+| Rimozione dall'interfaccia dell'interruttore del ragionamento | 11 nov | Il profilo decide |
+| Riga d'avviso di bozza non verificata in testa a ogni export | non documentato | La valutazione la esclude dal testo |
+| Niente OCR; intestazioni e piè di pagina non letti | non documentato | Limite dichiarato nel README |
+| Mappa graphify limitata a `backend/app` e `frontend/src` | 28 ott | Strumento di sviluppo |
+| Promozioni con tag e ripristino in un comando | 31 ott, 11 nov | R2, R3, R3.1 |
+| BLEU sulle sezioni compilate | 11 nov | Metrica proposta dal relatore (`relazioni.md`) |
+| Caselle nel punteggio del gold | dic | Su richiesta dei relatori |
+| Gold mai modificati; varianti in file di equivalenze separati; errata V1.1 | 11 dic | Decisione dell'utente; l'errata è documentata in `ERRATA-V1.1.md` |
+| Valutazione solo con l'API ufficiale DeepSeek | 11 dic | Decisione dell'utente |
+
+---
+
+## 6. Protocollo di valutazione
+
+### 6.1 Casi e gold
+
+- **Minervino V1** (congelato il 16 ottobre, `demo-documents/benchmark-minervino/v1/`):
+  - modulo reale, azienda fittizia, fonti, copione delle risposte e gold in Word e JSON;
+  - il gold è fissato prima delle esecuzioni e non entra mai nei prompt né nell'indice;
+  - le misure sono separate per tipo: copertura SOURCE e USER, preferenze, controlli nativi, vuoti
+    corretti, dialogo, provenienza, layout, risorse.
+- **Gold benchmark V1** (sei casi, ricevuto l'11 dicembre come archivio):
+  - gold autoriali scritti a mano: valori, provenienza, citazioni e motivo di ogni vuoto;
+  - un generatore produce `gold.json`, `gold.docx` e l'inventario usando il parser
+    dell'applicazione, così ogni gold copre esattamente i candidati del catalogo;
+  - ogni citazione è verificata alla lettera durante la generazione.
+- **Equivalenze dichiarate** in file separati per caso. L'errata V1.1 dell'11 dicembre armonizza
+  due varianti incoerenti fra i casi. Il gold resta invariato.
+- **Esperimenti precedenti:** «Labirinto V1» (regressione congelata) e un set dedicato alle
+  caselle (13 ottobre). Quest'ultimo è dichiarato nei documenti come esperimenti successivi sullo
+  stesso set, **non** come valutazione su dati mai visti.
+
+### 6.2 Copione, operatore e checkpoint
+
+**Copione** (`risposte-user.json`). Contiene la richiesta iniziale e le voci di risposta, ognuna
+con un «quando» e un testo. Il file intero non va mai al modello.
+
+**Operatore:**
+
+- in origine era una persona che, nell'interfaccia, rispondeva solo con la voce pertinente copiata
+  senza modifiche, senza suggerire dati saltati;
+- dall'11 dicembre è un operatore automatico (`laboratorio/esegui_api.py`): un LLM che vede solo
+  id e «quando» delle voci e il messaggio del sistema, e sceglie le voci;
+- al motore arriva solo il testo delle voci scelte;
+- se nessuna voce corrisponde si chiede l'export.
+
+**Checkpoint:**
+
+- **T0:** analisi iniziale conclusa, prima di qualunque risposta;
+- **T1:** ultimo stato stabile prima dell'export;
+- **T2:** export.
+
+Un export fallito non si ritenta.
+
+**Isolamento:** ogni run usa un progetto, un database, un archivio e una knowledge propri. Il
+driver carica solo i file autorizzati dal manifest del caso, con verifica dello sha256, e registra
+l'impronta del codice dell'app.
+
+### 6.3 Metriche
+
+- **Per campo:** confronto fra i valori scritti (dal report della bozza) e il gold, tramite
+  l'allineamento gold → catalogo. Esiti:
+  - corretto: TP;
+  - errato: FP + FN;
+  - mancante: FN;
+  - indebito, cioè scritto dove il gold vuole vuoto: FP;
+  - vuoto corretto: non entra nel calcolo.
+- **P, R, F1:**
+  - **rigorosa:** uguaglianza dopo la compressione degli spazi;
+  - **con equivalenze:** regole dichiarate dal gold. Le maiuscole contano; nessuna tolleranza su
+    soggetto, ruolo o identificativi;
+  - anche per tipo (testi, preferenze, caselle);
+  - la precision non definita (il sistema non scrive nulla) vale «–».
+- **BLEU e chrF sulle sezioni compilate:**
+  - procedura concordata con il relatore, con sacreBLEU;
+  - pavimento del modulo vuoto (`bleu_vuoto`) e guadagno rispetto a esso;
+  - variante estesa ai paragrafi modificati fuori dal gold;
+  - la riga d'avviso dell'app esclusa.
+- **BLEU e chrF sui soli valori** (`bleu_campi`, `chrf_campi`).
+- **Vuoti rispettati e indebiti**, per provenienza del gold.
+- **Dialogo e risorse:**
+  - dialogo: argomenti chiesti, ripetizioni, risposte rifiutate;
+  - token, tempi per fase e costo stimato.
+- **Aggregati** (`analisi.py`): media, deviazione standard, mediana e intervallo di F1, P e R per
+  serie e caso; F1 macro e micro; intervallo di confidenza bootstrap al 95% con almeno 3 run per
+  caso; segnalazione delle run parallele.
+
+### 6.4 Serie di run
+
+L'11 dicembre sono state fatte 28 run su quattro casi piccoli, divise in cinque serie:
+
+- baseline;
+- ragionamento spento;
+- v2, v3 e v4, con correzioni introdotte fra una serie e l'altra.
+
+Ogni run registra l'impronta del codice. Solo la baseline è sequenziale: le altre sono state
+eseguite in parallelo, quindi i loro tempi non sono confrontabili. Risultati in `storico.csv`
+(equivalenze V1) e `storico-v1.1.csv` (V1 e V1.1).
+
+### 6.5 Sviluppo e test
+
+**Una separazione effettiva non esiste.**
+
+- `PIANO.md` (14 dicembre) propone quattro casi di sviluppo e due di test, Minervino e Catanzaro.
+- La verifica del 14 dicembre (`valutazione sperimentale/RECAP-2026-12-14.md`) mostra che entrambi
+  sono stati usati nello sviluppo del motore fra ottobre e novembre.
+- Le correzioni dell'11 dicembre sono nate e sono state misurate sugli stessi casi di sviluppo.
+
+I numeri disponibili sono quindi misure di sviluppo, non stime di generalizzazione.
+
+---
+
+## 7. Limiti noti e lavori futuri
+
+1. **KB più grande del contesto.** Oltre 100.000 caratteri di fonti la compilazione si ferma. Per
+   KB reali servirebbe una selezione delle fonti, da valutare con lo stesso protocollo.
+2. **RAG non valutato nella compilazione.**
+   - Il RAG c'è nella chat, ma la compilazione non lo usa.
+   - Non esiste una valutazione del recupero: precision e recall dei frammenti, confronto FTS5
+     contro Qdrant.
+3. **Moduli con caselle disegnate come testo, simboli o immagini:** non compilabili (ADR-11).
+   Niente OCR; intestazioni e piè di pagina non letti.
+4. **Generalizzazione a moduli nuovi.**
+   - Alcune regole di verifica e di dialogo sono nate su moduli, fonti e formulazioni della
+     richiesta usati in sviluppo.
+   - Servono moduli di enti diversi mai visti, con gold congelato prima delle run e motore
+     congelato prima di sceglierli.
+   - Servono anche prove con un'altra azienda fittizia e con richieste iniziali parafrasate.
+5. **Regole di progetto che limitano la copertura** (ADR-14, ADR-15, ADR-16): decisioni aperte.
+6. **Solidità statistica.** Le serie dell'11 dicembre hanno 1–2 run per caso; servono almeno 5
+   run per caso, sequenziali, su codice congelato.
+7. **Riproducibilità.**
+   - Il motore valutato l'11 dicembre è nel working tree, non in un commit.
+   - Il laboratorio di valutazione è quasi tutto fuori da Git.
+   - Le tariffe usate per i costi non vengono registrate nelle run.
+8. **Dipendenza da un solo modello:** tutte le misure reali recenti usano DeepSeek.
+9. **Gold e parser.** Il gold è generato con il parser dell'app, quindi un errore del parser non
+   compare nelle metriche.
+10. **Operatività.** Mancano autenticazione e CI versionata. Dopo un crash il lease blocca la
+    sessione per 25–34 minuti. Un solo originale per sessione.
+
+---
+
+## 8. Glossario
+
+| Termine | Significato |
+|---|---|
+| **FORM / SOURCE / USER** | Le tre autorità: il modulo (cosa si chiede), le fonti (fatti documentati), l'utente (decisioni della pratica) |
+| **KB aziendale / generale** | Basi di conoscenza globali, condivise da tutti i progetti; categorie `company` e `general` |
+| **Scope** | Corpus di provenienza di una fonte: `project:<id>` oppure `global` |
+| **Catalogo** | Rappresentazione strutturale JSON del DOCX: blocchi, paragrafi, tabelle, candidati e contesti |
+| **Candidato / destinazione** | Posizione compilabile del modulo (testo o casella), con un ID stabile per lo stesso originale |
+| **Slot** | Segnaposto all'interno di un paragrafo o di una cella; in dialogo, anche la domanda attiva a cui una risposta può riferirsi |
+| **Contesto** | Testo del modulo che circonda un candidato e ne indica il significato |
+| **Sessione di compilazione** | Stato persistente di una compilazione: originale, hash, proposte, ricevute, revisioni |
+| **Profilo di compilazione** | Insieme di flag di revisione che fissa le regole di una sessione (attuale: `sezioni-2026-11-05`) |
+| **Segmento / sezione** | Parte del catalogo analizzata in una chiamata, con il modulo intero come contesto |
+| **Proposta** | Ciò che il modello suggerisce: fatti, legami, condizioni, gruppi, valori con citazioni |
+| **Fatto** | Dato attribuito a un soggetto, con citazione letterale di una fonte |
+| **Legame (binding)** | Associazione fra un soggetto o ruolo delle fonti e una destinazione del modulo |
+| **Condizione / applicabilità** | Requisito di un ramo condizionato del modulo che deve risultare vero perché un ramo si compili |
+| **Gruppo di scelta** | Insieme di opzioni del modulo (caselle) con cardinalità: una o più scelte |
+| **Ricevuta** | Registrazione verificata di una risposta o decisione dell'utente, con l'estratto letterale |
+| **Registro delle decisioni iniziali** | Passo che cerca nella richiesta iniziale le decisioni già prese e le registra come ricevute dopo la guardia |
+| **Guardia** | Verifica semantica indipendente che una risposta dell'utente riguardi davvero la domanda attiva |
+| **Narratore** | Chiamata che riassume lo stato all'utente e pone le domande ammesse |
+| **Sospensione (hold)** | Proposta trattenuta per un dubbio con causa verificabile, risolvibile dall'utente |
+| **Consenso procedurale / autorizzazione** | Assenso esplicito dell'utente a una dichiarazione o clausola d'opzione prima di scriverne i dati |
+| **Bozza parziale / export** | DOCX generato su richiesta esplicita con i soli valori ammessi; sempre da rivedere |
+| **Report** | File che accompagna la bozza con l'esito di ogni destinazione |
+| **Lease** | Blocco temporaneo che impedisce modifiche concorrenti a una sessione |
+| **Gold** | Risultato atteso di un caso, in Word e JSON, scritto prima delle esecuzioni |
+| **Allineamento** | Corrispondenza fra gli ID del gold e quelli del catalogo |
+| **Equivalenze** | Varianti accettate per un campo, dichiarate dal gold in un file separato; **errata V1.1**: correzione delle loro incoerenze |
+| **Copione** | Voci di risposta dell'utente simulato, ognuna con il «quando» usarla |
+| **Operatore** | Chi sceglie le voci del copione durante una run: una persona o, dall'11 dicembre, un LLM che vede solo i «quando» |
+| **Checkpoint T0/T1/T2** | Analisi iniziale conclusa / ultimo stato prima dell'export / export |
+| **SOURCE** (provenienza del gold) | Valore atteso documentato nelle fonti |
+| **SOURCE_GAP** | Dato richiesto dal ramo scelto ma assente dalle fonti: atteso vuoto, un valore scritto è un falso positivo |
+| **FORM** | Campo a compilazione manuale secondo il modulo (per esempio la firma): atteso vuoto |
+| **FORM+USER** | Campo di un ramo non applicabile per la scelta dell'utente: atteso vuoto |
+| **USER** | Valore che arriva da una risposta dell'utente: atteso dopo la risposta |
+| **USER_GROUP_EFFECT** | Stato di una casella che discende dalla scelta dell'utente in un gruppo (alternative escluse o incluse) |
+| **NO_DECISION** | Scelta o attestazione non fornita nel perimetro del caso: atteso vuoto o non selezionato |
+| **Corretto / errato / mancante / indebito / vuoto corretto** | Esiti per campo della valutazione (sezione 6.3) |
+| **Vuoto rispettato** | Campo che il gold vuole vuoto e il sistema ha lasciato vuoto |
+| **Serie / run** | Gruppo di esecuzioni con lo stesso codice / singola esecuzione completa, dalla richiesta all'export |
+| **Impronta del codice (`codice_app`)** | sha256 dei file `backend/app/**/*.py` usati in una run, comprese le modifiche non committate |
+| **R2, R3, R3.1** | Versioni promosse dell'app ordinaria (31 ottobre, 11 novembre) |

@@ -1,0 +1,3 @@
+.venv/
+# Stati completi registrati durante le esecuzioni: dati grezzi, restano in locale.
+esecuzioni/**/registrazione/

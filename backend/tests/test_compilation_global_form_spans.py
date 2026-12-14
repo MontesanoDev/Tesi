@@ -22,6 +22,12 @@ from app.docx_templates import inspect_docx
     ("Numero ______", "Numero __", "Numero ______"),
     ("Strada _________ Località ______", "Strada ___ Località", "Strada _________ Località"),
     ("____Fax_________________", "__Fax____", "____Fax_________________"),
+    ("Il/la sottoscritto/a ............ nato/a a ........ il",
+     "Il/la sottoscritto/a ...... nato/a a", "Il/la sottoscritto/a ............ nato/a a"),
+    ("Data \u2026\u2026\u2026\u2026 Firma", "Data ... Firma",
+     "Data \u2026\u2026\u2026\u2026 Firma"),
+    ("in qualità di ....... dello studio", "in qualita' di \u2026 dello studio",
+     "in qualità di ....... dello studio"),
 ])
 def test_form_typography_restores_original_contiguous_text(text, quote, restored):
     assert _form_quote(text, quote) == restored
@@ -36,6 +42,8 @@ def test_form_typography_restores_original_contiguous_text(text, quote, restored
     ("Numero ____", "Numero _"),
     ("Codice AB__12", "Codice AB___12"),
     ("Denominazione dell'ente", "Denominazione dellente"),
+    ("Sede ........ Comune", "Sede Comune"),
+    ("Codice A...B", "Codice A......B"),
     ("ABC", ""),
 ])
 def test_form_matching_does_not_allow_fuzzy_or_partial_words_numbers(text, quote):
