@@ -1,4 +1,8 @@
-"""Persisted start selection and literal SOURCE reuse; real services, fake transport."""
+"""Recorded USER name and literal SOURCE reuse; real services, fake transport.
+
+ADR-21: the person is named by the USER answer to the FORM-owned name question; a request
+sentence does not select it.
+"""
 
 import json
 from io import BytesIO
@@ -10,9 +14,10 @@ from test_compilation_selected_person import NAME, PROFILE
 from test_compilation_sessions import source
 from test_compilation_signatory_layouts import inline, table_document
 
+from app import compilation_global_dialogue as dialogue
 from app import compilation_global_sessions as adapter
+from app.compilation_chat import ClarificationReply
 from app.compilation_global_dialogue import export_selection
-from app.repository import save_conversation_turn
 
 __all__ = ["api", "provider"]
 
@@ -23,7 +28,7 @@ def anyio_backend():
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("shape,count", [("inline", 8), ("table", 2), ("tables", 2)])
+@pytest.mark.parametrize("shape,count", [("inline", 7), ("table", 1), ("tables", 1)])
 async def test_recorded_user_selection_reaches_source_reuse_review_and_ordinary_export(
     api, provider, monkeypatch, shape, count,
 ):
@@ -44,19 +49,21 @@ async def test_recorded_user_selection_reaches_source_reuse_review_and_ordinary_
     monkeypatch.setattr(adapter, "request_model_content", propose)
     s = (await api.post(BASE, json={"form_id": form["id"], "engine": "global",
                                    "start_in_chat": True})).json()
-    save_conversation_turn(s["conversation_id"], {"question":
-        "Compila la bozza. Per questa domanda il firmatario scelto è Ada Neri.",
-        "answer": "Il modello non fornisce dati personali", "generation_status": "direct",
-        "compilation": {"session_id": s["id"], "action": "start"}})
+    s = await resolve(api, s)
+    [slot] = s["chat"]["question"]["slots"]
+    [name_id] = slot["field_ids"]
+    s, errors = dialogue.apply_replies("alpha", s["id"], s["version"], [
+        ClarificationReply(slot=1, action="VALUE", value=NAME, user_quote=NAME)], NAME)
+    assert not errors
     s = await resolve(api, s)
     ids, conditions, users = export_selection(s)
-    assert len(ids) == count and not conditions and not users
+    assert len(ids) == count and not conditions and users == [name_id]
     assert len(calls) == 1
     report = (await api.get(f"{BASE}/{s['id']}/global-report")).json()
     assert report["source_reuse_count"] == count
     generated = await api.post(f"{BASE}/{s['id']}/global-draft", json={
-        "version": s["version"], "candidate_ids": ids, "allow_unresolved": True,
-        "user_quote": "Genera la bozza parziale"})
+        "version": s["version"], "candidate_ids": ids, "user_candidate_ids": users,
+        "allow_unresolved": True, "user_quote": "Genera la bozza parziale"})
     assert generated.status_code == 200, generated.text
     downloads = generated.json()["last_generation"]["downloads"]
     output = Document(BytesIO((await api.get(downloads["docx"])).content))
@@ -64,6 +71,6 @@ async def test_recorded_user_selection_reaches_source_reuse_review_and_ordinary_
         *(c.text for t in output.tables for r in t.rows for c in r.cells)])
     assert NAME in text and "NREADA85A52L219R" in text
     report = (await api.get(downloads["report"])).json()
-    assert report["written_field_count"] == count
-    assert all(f["provenance"] == "SOURCE" for f in report["fields"])
-    assert len(calls) == 1  # No global inference repeated after reading the start decision.
+    assert report["written_field_count"] == count + 1
+    assert sorted(f["provenance"] for f in report["fields"]).count("USER") == 1
+    assert len(calls) == 1  # No global inference repeated after the USER answer.

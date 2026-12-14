@@ -63,18 +63,15 @@ def redundant_note(**changes):
     return note(missing_information="Conferma del ruolo attuale di Responsabile Tecnico", **changes)
 
 
-def test_context_carries_true_condition_complete_proof_and_separate_user_skip():
+def test_context_carries_the_open_condition_and_its_user_skip_without_branch_proof():
+    """ADR-21: no composed branch proof; the dependent condition stays open."""
     data = prepared()
     original = copy.deepcopy(data)
     context = dialogue.model_context(data, [])
     technical = context["applicability_contexts"][1]
-    assert technical["result"] == "true" and technical["user_receipt"]["action"] == "SKIP"
-    assert (
-        technical["branch_evidence"] == data["audit"]["conditions"]["technical"]["branch_evidence"]
-    )
-    assert technical["branch_evidence"]["subject"] == "Nora Serra"
+    assert technical["result"] == "unknown" and technical["user_receipt"]["action"] == "SKIP"
+    assert "branch_evidence" not in technical
     assert context["document_values"][1]["applicability_slots"] == [1, 2]
-    assert context["document_values"][1]["conditional"] is False
     assert data == original
 
 
@@ -113,38 +110,14 @@ async def test_legacy_unexplained_holds_are_preserved_not_given_an_invented_reas
 
 
 @pytest.mark.anyio
-async def test_only_proven_redundant_confirmation_is_rejected_without_changing_facts(
-    transport,
-    tmp_path,
-):
-    data = prepared()
-    data["dialogue"]["held_candidate_ids"] = ["p6.s0"]
-    original = copy.deepcopy(data)
-    transport[1].append(plan(redundant_note(), held=[2]))
-    result = await dialogue.narrate(data, tmp_path)
-    assert result["held_candidate_ids"] == [] and result["hold_transition"]["released"] == ["p6.s0"]
-    assert result["hold_records"]["p6.s0"]["status"] == "released"
-    assert result["hold_transition"]["model_confirmed"] == ["p6.s0"]
-    assert result["hold_records"]["p6.s0"]["decision"] == "hold"
-    assert (
-        result["hold_records"]["p6.s0"]["reason_validation"]
-        == "REJECTED_REDUNDANT_ROLE_CONFIRMATION"
-    )
-    assert data == original
-    assert result["answers"] == original["dialogue"]["answers"]
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     "change",
     [
         "unknown",
-        "no_branch_proof",
         "other_condition",
         "bad_quote",
         "unresolved_other_condition",
         "source_rejected",
-        "wrong_subject",
         "user_denied",
         "user_field_deferred",
         "declaration",
@@ -166,8 +139,6 @@ async def test_unresolved_or_unrelated_requirement_cannot_be_released(transport,
     if change == "unknown":
         data["audit"]["conditions"]["technical"]["result"] = "unknown"
         field["condition_checks"]["technical"]["result"] = "unknown"
-    elif change == "no_branch_proof":
-        data["audit"]["conditions"]["technical"].pop("branch_evidence")
     elif change == "other_condition":
         review["condition_slot"] = 1
     elif change == "bad_quote":
@@ -176,8 +147,6 @@ async def test_unresolved_or_unrelated_requirement_cannot_be_released(transport,
         data["dialogue"]["answers"].pop("condition:company")
     elif change == "source_rejected":
         field.update(proposal_grounding=None, validation="REJECTED")
-    elif change == "wrong_subject":
-        data["audit"]["conditions"]["technical"]["branch_evidence"]["subject"] = "Altra Persona"
     elif change == "user_denied":
         data["dialogue"]["answers"]["condition:technical"].update(
             action="CONDITION_FALSE", applies=False
@@ -219,14 +188,14 @@ async def test_unresolved_or_unrelated_requirement_cannot_be_released(transport,
 
 
 @pytest.mark.anyio
-async def test_false_new_hold_is_not_introduced_only_for_exact_proved_requirement(
+async def test_a_role_confirmation_request_is_an_ordinary_hold_without_branch_proof(
     transport, tmp_path
 ):
     data = prepared()
     transport[1].append(plan(redundant_note(), held=[2]))
     result = await dialogue.narrate(data, tmp_path)
-    assert not result["held_candidate_ids"]
-    assert result["hold_transition"]["suppressed_new"] == ["p6.s0"]
+    assert result["held_candidate_ids"] == ["p6.s0"]
+    assert not result["hold_transition"]["suppressed_new"]
 
 
 @pytest.mark.anyio

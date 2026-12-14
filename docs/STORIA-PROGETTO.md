@@ -265,6 +265,7 @@ successiva a quella del lavoro.
 | 3 – 5 nov | Conversazione incrementale con modifiche controllate (3 nov); verifica del soggetto (4 nov); profilo `sezioni-2026-11-05` |
 | 8 – 11 nov | Branch di salvataggio; promozione R3 e R3.1 (11 nov) |
 | 9 – 14 dic | Visualizzatore dello storico (9 dic); prove con il server dell'università; benchmark gold a sei casi, laboratorio via API, 28 run, errata V1.1 delle equivalenze, analisi e piano (11–14 dic) |
+| 14 dic | Congelamento del motore misurato (tag `v4-misurato`); decisioni ADR-17…ADR-21 e branch `v5-generico` (tag `v5-generico`) |
 
 ### 4.2 Versioni del motore di compilazione
 
@@ -279,8 +280,9 @@ successiva a quella del lavoro.
 | Profilo `sezioni-2026-10-24` | 24 ott | Analisi per sezioni con modulo intero; predefinito |
 | `sezioni-2026-10-25` | 25 ott | Protezione dei rami del modulo; dal 26 ott caselle testuali |
 | `sezioni-2026-10-30` | 30 ott | Recupero mirato, clausole identificabili, sospensioni con causa |
-| `sezioni-2026-11-05` | 5 nov | Profilo attuale |
-| Modifiche dell'11 dic | 11 dic | Puntini come segnaposto, registro iniziale con ragionamento, seconda lettura della richiesta; non committate |
+| `sezioni-2026-11-05` | 5 nov | Profilo della serie v4 |
+| Modifiche dell'11 dic | 11 dic | Puntini come segnaposto, registro iniziale con ragionamento, seconda lettura della richiesta; committate il 14 dic con il tag `v4-misurato` |
+| `sezioni-2026-12-14` | 14 dic | Profilo attuale (branch `v5-generico`): scelte e nome del firmatario dal registro, luogo e data, soggetto dalla clausola, regole specifiche rimosse (ADR-17…ADR-21) |
 
 **Versioni dell'app:** R2 (31 ottobre), R3 e R3.1 (11 novembre). Non è verificato che R3.1
 coincida con il codice del working tree valutato l'11 dicembre.
@@ -608,7 +610,8 @@ Riguarda le caselle di qualità o di forma di partecipazione.
   - limite: le caselle e i dati sotto l'opzione restano vuoti anche quando la richiesta è chiara.
     È la causa principale di recall persa sui casi di sviluppo, secondo la diagnosi dell'11
     dicembre.
-- **Stato:** in vigore; da decidere.
+- **Stato:** superata dall'ADR-17 (14 dicembre 2026). Resta valida nel motore misurato
+  `v4-misurato`.
 
 ### ADR-15. Regola B: la data della domanda si chiede ma non si scrive
 
@@ -623,7 +626,8 @@ Riguarda le caselle di qualità o di forma di partecipazione.
 - **Alternative:** scrivere la risposta e riconoscere più formulazioni (proposta dell'11
   dicembre). Motivazione della regola: non documentato.
 - **Conseguenze:** campi data sempre vuoti nelle bozze.
-- **Stato:** in vigore; da decidere.
+- **Stato:** superata dall'ADR-18 (14 dicembre 2026). Resta valida nel motore misurato
+  `v4-misurato`.
 
 ### ADR-16. Regole C e D: dati della società nella clausola del sottoscrittore; dichiarazione CCIAA
 
@@ -644,7 +648,189 @@ Riguarda le caselle di qualità o di forma di partecipazione.
 - **Conseguenze:**
   - vantaggio: nessuna attribuzione errata;
   - limite: campi lasciati vuoti che il gold si aspetta compilati.
-- **Stato:** in vigore; da decidere.
+- **Stato:** la regola C è superata dall'ADR-19; la regola D è mantenuta dall'ADR-20
+  (14 dicembre 2026).
+
+### Decisioni del 14 dicembre 2026 (ADR-17…ADR-21)
+
+Decisioni dell'utente del 14 dicembre 2026, implementate nel branch `v5-generico` (tag
+`v5-generico`). Il motore misurato l'11 dicembre resta riproducibile dal tag `v4-misurato`
+(commit `5956e4c`, impronta `codice_app` uguale a quella delle run v4).
+
+Criterio generale, valido per ogni modifica al motore:
+- ogni regola deve potersi descrivere senza citare il testo di un modulo del benchmark, di una
+  richiesta iniziale o del formato delle fonti MAPI;
+- i test nuovi usano moduli e fonti sintetici inventati per il test
+  (`backend/tests/test_generic_v5.py`).
+
+Le regole degli ADR-17…ADR-19 sono attive con il profilo `sezioni-2026-12-14` (flag
+`generic_revision`, letto da `compilation_profile.generic`). Il profilo `sezioni-2026-11-05`
+conserva i flag della serie v4, ma non il codice: le rimozioni dell'ADR-21 valgono per tutti i
+profili.
+
+### ADR-17. Regola A cambiata: la richiesta iniziale può scegliere un'opzione
+
+- **Data:** 14 dicembre 2026. Sostituisce l'ADR-14.
+- **Contesto:**
+  - la richiesta iniziale dice spesso come partecipa l'azienda;
+  - con l'ADR-14 la casella restava vuota anche quando la richiesta era chiara;
+  - la casella si spuntava solo con una regola che riconosceva poche frasi di due moduli
+    (`_representation_receipt`, rimossa dall'ADR-21).
+- **Decisione:**
+  - una decisione esplicita della richiesta iniziale su una scelta seleziona la casella
+    corrispondente, ma solo a tre condizioni:
+    - il gruppo è a scelta singola;
+    - la proposta cita un estratto letterale della richiesta;
+    - la guardia conferma la corrispondenza;
+  - non autorizza dichiarazioni né consensi procedurali del ramo: l'ADR-12 resta valido;
+  - il registro (`compilation_decision_registry`) produce ricevute di scelta:
+    - `RegisteredAnswer` con azione `VALUE` e `selected_option`;
+    - guardia semantica a lotti;
+    - `user_choice` mantiene al backend la cardinalità e l'applicabilità;
+  - `open_slots` offre al registro tre tipi di domanda in più:
+    - le scelte dei gruppi verificati, cioè quelli di qualità del modulo o a scelta singola, con
+      2–32 opzioni;
+    - le condizioni aperte che il dialogo non chiederebbe;
+    - il nome del firmatario (ADR-21);
+  - `reconcile_branches`: un gruppo del modello a cardinalità sconosciuta che occupa le opzioni
+    di qualità lascia il posto al gruppo di scelta del modulo (`_model_owners`,
+    `replaced_choice_groups`); un gruppo del modello a scelta singola tiene la sua regione;
+  - `question_pool` pone la scelta anche per un gruppo a scelta singola senza minimo di
+    selezioni.
+- **Correzioni collegate:**
+  - il registro parte anche quando non ci sono domande di applicabilità aperte, se la richiesta
+    contiene decisioni;
+  - in `apply_replies` un rinvio generico («non so», «rimanda»…) non sostituisce né archivia
+    una decisione esplicita già registrata (`kept_decision`). La ricevuta di continuazione lo
+    dice all'utente.
+- **Alternative:** mantenere l'ADR-14, cioè nessuna casella dalla richiesta. Respinta
+  dall'utente perché era la causa principale della recall persa.
+- **Conseguenze:**
+  - vantaggio: caselle di qualità e forma di partecipazione compilabili quando la richiesta è
+    esplicita;
+  - limite: dipende dalla proposta del modello e dalla guardia; una richiesta ambigua lascia la
+    domanda aperta.
+- **Stato:** in vigore dal 14 dicembre 2026 (profilo `sezioni-2026-12-14`).
+
+### ADR-18. Regola B cambiata: luogo e data dell'utente si scrivono
+
+- **Data:** 14 dicembre 2026. Sostituisce l'ADR-15.
+- **Decisione:**
+  - la risposta dell'utente su luogo e data viene scritta nel DOCX con provenienza USER;
+  - il campo si riconosce dall'etichetta accanto allo slot, non da formulazioni specifiche
+    (`compilation_place_date.destinations`):
+    - luogo e data, in qualunque ordine e con i separatori comuni;
+    - data, data di firma, di sottoscrizione o di compilazione;
+    - «lì», «addì»;
+    - un luogo solo se lo stesso paragrafo ha uno slot data;
+    - nelle tabelle, l'etichetta della riga;
+  - sono esclusi le proposte già fondate su fonti, le firme, le caselle e le dichiarazioni;
+  - la vecchia domanda `location_date` di `compilation_user_decisions` resta solo nei profili
+    precedenti.
+- **Conseguenze:** i campi data e luogo diventano compilabili su qualunque modulo con
+  un'etichetta riconoscibile. Un'etichetta insolita resta senza domanda.
+- **Stato:** in vigore dal 14 dicembre 2026.
+
+### ADR-19. Regola C cambiata: il soggetto di un campo viene dalla sua clausola
+
+- **Data:** 14 dicembre 2026. Sostituisce la regola C dell'ADR-16.
+- **Decisione:**
+  - il soggetto si ricava dall'etichetta accanto allo slot e dall'entità nominata nella stessa
+    clausola:
+    - «con sede in», «P.IVA», «PEC» dopo il nome di una società → la società;
+    - «nato a», «residente», «cognome» → la persona;
+  - non si ricava più dalla riga in cui compare il sottoscrittore;
+  - implementazione:
+    - `compilation_attribution.clause_owner`, `_label_owner` e `_property_owner`;
+    - parametro `clause_subjects` di `check_source_target`, di `_table_target` e dei validatori
+      globali;
+    - se il soggetto non si determina, nessun veto di tipo;
+  - la verifica del soggetto resta: cambia solo come il soggetto si determina.
+- **Conseguenze:** i dati della società nella clausola del sottoscrittore non vengono più
+  respinti in blocco. Un dato di tipo opposto al soggetto della sua clausola resta respinto.
+- **Stato:** in vigore dal 14 dicembre 2026.
+
+### ADR-20. Regola D mantenuta: dati di una dichiarazione solo dopo il consenso
+
+- **Data:** 14 dicembre 2026. Conferma la regola D dell'ADR-16.
+- **Decisione:** i dati dentro una dichiarazione si scrivono solo dopo il consenso a quella
+  dichiarazione, come per l'ADR-12.
+- **Conseguenze:**
+  - alcuni ID del gold attesi come valore cadono dentro dichiarazioni:
+    - Cesano, `p19.ft0`;
+    - CRAA, `t6.r0.c1` e `t6.r0.c3`;
+  - restano vuoti senza consenso;
+  - l'errata V1.2 del gold la scrive l'utente; questo progetto non modifica gold né
+    equivalenze.
+- **Stato:** in vigore.
+
+### ADR-21. Rimozione delle regole specifiche del benchmark
+
+- **Data:** 14 dicembre 2026.
+- **Contesto:**
+  - la Parte 2 del `RECAP-2026-12-14` ha giudicato SPECIFICHE alcune regole: citano frasi di
+    un solo modulo, delle richieste iniziali o del formato delle fonti MAPI;
+  - la ricerca ripetuta sul nuovo codice prima del tag ne ha trovate altre dello stesso tipo.
+- **Decisione:** rimuoverle o generalizzarle. La designazione del firmatario e la scelta della
+  qualità passano dai meccanismi generici del registro (ADR-17), sempre con la guardia.
+
+Regole rimosse (giudizio SPECIFICA del RECAP):
+
+| File | Funzione o simbolo | Regola rimossa | Al suo posto |
+|---|---|---|---|
+| `compilation_branch_evidence.py` | `_representation_receipt`, `_receipt_control`, `linked_receipt_valid`, `receipt_choice_value`, `_participation`, `_role_proof` | casella di qualità spuntata da una ricevuta di condizione con le frasi «legale rappresentante di società di …» e gli attacchi «avente la seguente…» | scelta esplicita (domanda o registro, ADR-17) |
+| `compilation_branch_evidence.py` | `_branch` e il suo ciclo in `reconcile_branches` | ramo dimostrato da «la quale/il quale/che ha come …:» combinando ricevuta, modulo e fonte | nessuna prova combinata; la condizione si chiede |
+| `compilation_source_reuse.py` | `_SIGNATORY`, `_form_groups` (e usi in `signatory_fields`, `source_reuse_requested`, `reuse_selected_person`, `compilation_segments.signatory_destinations`, `compilation_conversation.person_groups`/`before_change`, `compilation_user_extraction.groups`) | grammatica in linea di un solo modulo («Il sottoscritto … nato a … C.F. … in qualità di … dell'operatore economico …») | rilevatore generico `compilation_signatory_form.signatory_groups` |
+| `compilation_source_reuse.py` | `_SELECTION`, `_SELECTION_V13` in `_selection` | firmatario scelto dalla frase della richiesta «il firmatario scelto/designato … è …» | ricevuta USER della domanda sul nome, nel dialogo o dal registro (`open_slots`, slot `value`, `_valid_name`) |
+| `compilation_source_reuse.py` | `_role` e il riuso della carica in `_reuse_labelled`/`reuse_selected_person` | carica letta dalla riga «- **Nome**: **carica della società dal …**» delle fonti MAPI | la carica resta una domanda del modulo |
+| `compilation_temporal_hold.py` (file rimosso, con `comparison_proof` e `validate_releases`) | rilascio di un dubbio temporale sulla carica | dipendeva da `_role`, da `_form_groups` e da un'espressione regolare sulla riga datata delle fonti MAPI | il dubbio resta sospeso |
+| `compilation_source_reuse.py` | voce di `_PROPERTIES` | etichetta «codice fiscale personale dimostrativo» | nessuna |
+| `compilation_role_records.py` | `_record_certain` | «Il ruolo … non equivale a» riscritto in «è distinto da» | la negazione resta una negazione |
+| `compilation_global_dialogue.py` | `short_form_text` | frase di 11 parole di un solo modulo | restano gli attacchi brevi generici |
+| `compilation_conditions.py` | `owner` | intestazione «dati identificativi da compilare in caso di» come prova di una condizione sull'operatore valida per tutto il modulo | la condizione vale nella sua sezione e per il suo soggetto |
+| `generation.py` | `MIXED_SYSTEM_PROMPT` | esempio con la ragione sociale MAPI | società fittizia neutra |
+| `seed.py` | dati demo | ragione sociale, partita IVA e sede MAPI | dati neutri |
+
+Rimossi perché dipendevano dalle regole sopra:
+- `_redundant_role_confirmation` (`compilation_global_dialogue`);
+- il contesto `branch_evidence` del narratore e la sua voce nell'impronta di revisione;
+- i gruppi `FORM_receipt_link` e `receipt_choice_values`;
+- `pending_signatory_conditions` come chiamata separata: è tornata in forma generale (vedi
+  sotto).
+
+Trovate dalla ricerca ripetuta sul nuovo codice (stesso tipo, formato delle fonti MAPI):
+
+| File | Funzione | Regola | Esito |
+|---|---|---|---|
+| `compilation_role_records.py` | `record_identity`, `_COLUMNS` | qualificativi «dimostrativo», «simulato» nelle etichette e colonna «codice fiscale dimostrativo» | rimossi |
+| `requirement_checks.py` | `_registration_value` | «iscrizione professionale simulata» | rimosso il qualificativo |
+| `compilation_source_reuse.py` | `_profiles` | titolo «Nome — anagrafica (sintetica)» | generalizzato: una sezione intitolata con il nome della persona, con o senza qualificativo |
+| `intents.py` | prompt del router | esempio «Mario, non Leonardo» | nome neutro |
+
+Regole generalizzate:
+- `compilation_source_reuse.pending_signatory_conditions`:
+  - prima: le condizioni del blocco firmatario aspettavano il nome solo per la grammatica di un
+    modulo;
+  - ora: valgono per i blocchi del rilevatore generico;
+  - la condizione dell'operatore non aspetta più, perché nessun dato derivato la eredita.
+- `compilation_segments.signatory_destinations`: tutte le posizioni del blocco del rilevatore
+  generico, non solo nome e operatore.
+- `compilation_signatory_form.signatory_groups` (correzione): un'etichetta spezzata su due
+  paragrafi («residente» / «in …») mantiene lo spazio fra le parole. Prima si leggeva
+  «residentein» e la residenza non veniva riconosciuta.
+
+- **Conseguenze:**
+  - vantaggio: nessuna regola del motore cita più moduli, richieste o formato delle fonti del
+    benchmark (esito della ricerca nel rapporto del 14 dicembre);
+  - limiti attesi sul benchmark (da misurare in Fase 5):
+    - le fonti MAPI etichettano il codice fiscale personale con un qualificativo che il motore
+      non riconosce più, quindi `_identity` non conferma la persona;
+    - i dati personali del firmatario non vengono più ripresi dalle fonti (nascita, residenza,
+      codice fiscale): il nome arriva solo dalla ricevuta USER;
+    - la carica non viene più ricavata dalle fonti;
+    - nel vecchio percorso per campi, una condizione sull'operatore non si estende più alle
+      altre sezioni.
+- **Stato:** in vigore dal 14 dicembre 2026.
 
 ### Decisioni minori
 

@@ -54,8 +54,8 @@ def test_a_very_long_first_line_is_cut_at_a_word():
 
 def test_the_backend_confirmation_quotes_the_clause_without_legal_references():
     pool = [{'slot': 1, 'kind': 'applicability', 'key': 'condition:c1', 'condition':
-             '☐ Mandatario di raggruppamento temporaneo (art. 66, comma 1, lett. f) che, ai fini '
-             'dell’inserimento nell’elenco, assume la seguente denominazione:'}]
+             '☐ Mandatario di raggruppamento temporaneo (art. 66, comma 1, lett. f) avente la '
+             'seguente denominazione:'}]
     [question] = open_condition_questions(pool)
     assert question.confirmation == ('si applica al vostro caso quanto indicato nel modulo: '
                                      '«Mandatario di raggruppamento temporaneo»')

@@ -220,7 +220,7 @@ def _registration_value(quote: str, value: str) -> bool:
     relation = (
         r"(?:numero\s+di\s+)?iscrizione\s+"
         r"(?:professionale|(?:all['’]?|all[ao]?\s+)\s*(?:albo|ordine)(?:\s+professionale)?)"
-        r"(?:\s+simulat[oa])?\s*(?:(?:n\.?|numero)\s*)?[:\-]?\s*"
+        r"\s*(?:(?:n\.?|numero)\s*)?[:\-]?\s*"
         r"(?P<value>\d{1,12})(?!\w)"
     )
     for match in re.finditer(relation, quote):

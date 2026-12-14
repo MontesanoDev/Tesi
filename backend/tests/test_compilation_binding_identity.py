@@ -199,13 +199,20 @@ def test_identity_can_use_explicit_shared_personal_identifier():
     assert support["identity_support"]["method"] == "personal_identifier"
 
 
-def test_missing_attributes_and_explicit_scope_limit_do_not_negate_the_asserted_role():
+def test_missing_attributes_do_not_negate_the_asserted_role():
     data = identity_case()
-    data[1][0]["content"] += (
-        "\n- Data di nascita e residenza: non disponibili.\n\n"
-        "Il ruolo aziendale non equivale a una designazione per uno specifico incarico.")
+    data[1][0]["content"] += "\n- Data di nascita e residenza: non disponibili."
     result = assert_grounded(data, "verified_person_records")
     assert result["fields"][0]["condition_checks"]["c"]["result"] == "unknown"
+
+
+def test_a_negated_role_sentence_is_never_rewritten_into_an_assertion():
+    """ADR-21: no SOURCE wording turns a negation of the role into a distinction."""
+    data = identity_case()
+    data[1][0]["content"] += (
+        "\n\nIl ruolo aziendale non equivale a una designazione per uno specifico incarico.")
+    field = audit(data)["fields"][0]
+    assert field.get("proposal_grounding") != "GROUNDED_PROPOSAL"
 
 
 @pytest.mark.parametrize("change", [

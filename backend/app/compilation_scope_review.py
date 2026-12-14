@@ -28,10 +28,11 @@ def session_data(session):
 def derived_targets(data):
     """The same fallback FORM targets the guard sees as the backend-owned question and later
     SOURCE derivation, including when the model omitted the name field."""
+    from app import compilation_place_date as place_date
     from app.compilation_source_reuse import signatory_fields
     from app.compilation_user_extraction import target_fields
 
-    return {**signatory_fields(data), **target_fields(data)}
+    return {**signatory_fields(data), **target_fields(data), **place_date.target_fields(data)}
 
 
 def target(data, key, field_ids, user_conditions=None, *, derived=None):
@@ -203,16 +204,12 @@ def blocked_source_fields(data, *, linked_user_controls=False):
             if result == "false" or receipt.get("applies") is False:
                 blocked.add(cid)
             elif receipt.get("applies") is True or result == "unknown":
-                from app.compilation_branch_evidence import (
-                    capacity_choice_valid,
-                    linked_receipt_valid,
-                )
+                from app.compilation_branch_evidence import capacity_choice_valid
 
                 # The explicit choice receipt covers its option and binds this condition's
                 # USER answer; it releases no other condition of the same control.
                 valid = valid_receipt(data, key, receipt, cid, memo) or (
-                    linked_user_controls and (linked_receipt_valid(data, cid, key)
-                                              or capacity_choice_valid(data, cid, c)))
+                    linked_user_controls and capacity_choice_valid(data, cid, c))
                 if receipt.get("applies") is not True or not valid:
                     blocked.add(cid)
     if data.get("conversation_turn_revision") == 1:
@@ -233,10 +230,8 @@ def blocked_user_fields(data):
     blocked = blocked_source_fields(data, linked_user_controls=True)
     groups = (data.get("audit") or {}).get("choice_groups", {})
     for cid, value in effective_user_values(data).items():
-        from app.compilation_branch_evidence import capacity_choice_valid, linked_receipt_valid
+        from app.compilation_branch_evidence import capacity_choice_valid
 
-        if linked_receipt_valid(data, cid):
-            continue  # Proven condition link; it does not relax any other blocked condition.
         key = "choice:" + str(value["choice_group_id"]) if value.get("choice_group_id") else \
             "field:" + cid
         receipt = answers.get(key, {})

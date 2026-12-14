@@ -60,9 +60,8 @@ def test_a_confirmation_names_the_form_clause_not_the_model_note():
      'n. 36/2023) o di società di ingegneria (art.66, comma 1, lett. c D.lgs. n. 36/2023.) '
      'avente la seguente', 'Legale rappresentante di società di professionisti o di società '
                            'di ingegneria'),
-    ('☐ Capogruppo di raggruppamento temporaneo di professionisti (R.T.P. di cui all’art. 66) '
-     'che, ai fini dell’inserimento nell’elenco, assume la seguente denominazione:',
-     'Capogruppo di raggruppamento temporaneo di professionisti'),
+    ('☐ Capogruppo di raggruppamento temporaneo (R.T.P.) denominato',
+     'Capogruppo di raggruppamento temporaneo'),
     ('[ ] Impresa individuale iscritta alla CCIAA di ______', 'Impresa individuale iscritta '
                                                              'alla CCIAA di'),
     ('Consorzio stabile denominato', 'Consorzio stabile'),

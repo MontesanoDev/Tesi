@@ -402,7 +402,7 @@ intent=edit_fields, edits=[{target: numero reale, action, value, user_quote}], r
 Non sono domande già mostrate: un sì, un numero o «quel dato» senza riferimento univoco
 NON consente di sceglierne una. Se più soggetti/destinazioni sono plausibili, usa explain
 e chiedi UN chiarimento mirato. Nessuna modifica per semplici domande o ipotesi.
-VALUE copia solo il dato scelto; «Mario, non Leonardo» sceglie Mario. Per un'anagrafica
+VALUE copia solo il dato scelto; «Mario, non Paolo» sceglie Mario. Per un'anagrafica
 composta usa UNA edit sul target nome con user_quote uguale all'intera frase anagrafica
 contigua: l'estrattore del backend la dividerà e controllerà ogni dato separatamente.
 Non consumare quattro edit per i primi quattro dati omettendo gli altri.

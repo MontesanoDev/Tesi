@@ -165,8 +165,8 @@ I numeri di evidenza sono univoci fra i due contesti e diversi dai requirement_i
 Restituisci soltanto:
 {
   "supports": [{"requirement_id":1, "source_citation_id":2,
-    "source_quote":"Denominazione sociale: Mapi Ingegneria S.r.l.",
-    "value":"Mapi Ingegneria S.r.l."}]
+    "source_quote":"Denominazione sociale: Esempio Servizi S.r.l.",
+    "value":"Esempio Servizi S.r.l."}]
 }
 Se nessuna SOURCE sostiene i requisiti, restituisci {"supports":[]}.
 """.strip()

@@ -7,7 +7,6 @@ No legal form implies another legal form or a participation arrangement.
 import re
 
 from app.compilation_applicability import known_applicability, predicate
-from app.requirement_checks import contains_form_span
 
 
 def expression(condition):
@@ -41,24 +40,12 @@ def expression(condition):
 def owner(field):
     """Cross-section scope requires the reviewed, unchanged operator branch anchor."""
     from app.compilation_form_conditions import dependency_owner
-    from app.compilation_semantics import interpretation_digest
 
     if dependency := dependency_owner(field):
         return dependency
     semantic = field.get("semantic") or {}
     verdict = field.get("semantic_validation") or {}
-    section = next((s["text"] for s in field.get("structural", {}).get("form_sections", [])
-                    if s["id"] == semantic.get("section_id")), "")
-    header = re.search(r"(?:^|\))\s*dati identificativi da compilare in caso di\s+(.+)",
-                       predicate(section))
-    if (header and semantic.get("condition_kind") == "subject_type"
-            and verdict.get("accepted") and verdict.get("condition_complete")
-            and verdict.get("digest") == interpretation_digest(
-                field.get("requirement"), semantic, field.get("entity"), field.get("condition"))
-            and contains_form_span(header[1], field.get("condition", ""))):
-        form = field["form_evidence"]
-        return ("operator", form.get("project_id"), form.get("file_id"),
-                form["template_sha256"])
+    # ADR-21: no cross-section operator scope from one FORM's section heading wording.
     # Local predicates about a representative, consortium member, past service,
     # etc. retain their own entity, role and structural scope.
     if semantic.get("section_id") and verdict.get("accepted"):

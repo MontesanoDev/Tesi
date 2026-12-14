@@ -11,7 +11,6 @@ from test_signatory_order_and_extension import open_name_case
 
 from app.compilation_global_dialogue import condition_receipts, question_pool
 from app.compilation_scope_review import blocked_source_fields, scope_receipt
-from app.compilation_source_reuse import pending_signatory_conditions
 
 CLAUSE = {"paragraph_id": "paragraph:0", "quote": "Il sottoscritto ________, nato a"}
 OUTSIDE = "x9.s0"  # A destination of the other segment, outside the signatory block.
@@ -43,7 +42,6 @@ def governed(data, *conditions):
 
 def test_the_shared_clause_is_one_question_before_the_name():
     data, _, _ = shared_clause_case()
-    assert "c_firm" not in pending_signatory_conditions(data)
     [slot] = [q for q in question_pool(data) if q["kind"] == "applicability"]
     assert set(slot["condition_ids"]) == {"c_firm", "c_section"}
     assert set(slot["field_ids"]) == governed(data, "c_firm", "c_section")
@@ -61,10 +59,3 @@ def test_one_user_confirmation_covers_both_segments_and_nothing_else():
     assert not governed(data, "c_firm", "c_section") & blocked_source_fields(data)
     assert all(set(r["affected_fields"]) == set(slot["field_ids"])
                for r in data["dialogue"]["answers"].values())
-
-
-def test_a_clause_of_the_block_alone_still_waits_for_the_name():
-    data, _, _ = shared_clause_case(operator="exists")  # Not the same semantic clause.
-    assert "c_firm" in pending_signatory_conditions(data)
-    keys = [q["key"] for q in question_pool(data) if q["kind"] == "applicability"]
-    assert keys == ["condition:c_section"]

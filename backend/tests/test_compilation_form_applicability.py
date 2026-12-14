@@ -45,6 +45,9 @@ def test_exact_original_counterexamples_keep_true_fact_but_do_not_write_inactive
     # Independent completeness now quarantines the ambiguous combined contact
     # label; these are still the exact original MODEL responses and SOURCE facts.
     expected -= {"t0.r11.c1", "t25.r3.c1"}
+    # ADR-21: the signatory's name and CF were recovered after a request sentence named the
+    # person; without the USER receipt of the name question they stay unwritten.
+    expected -= {"t0.r0.c1", "t0.r2.c1"}
     assert set(ids) == expected
     values = {f["candidate_id"]: f.get("proposed_value", f.get("value"))
               for f in data["audit"]["fields"] if f["candidate_id"] in ids}

@@ -36,11 +36,12 @@ def enabled(data):
 
 
 def fields(data):
+    from app import compilation_place_date as place_date
     from app.compilation_source_reuse import signatory_fields
     from app.compilation_user_extraction import target_fields
 
     return {**{f["candidate_id"]: f for f in data.get("audit", {}).get("fields", [])},
-            **signatory_fields(data), **target_fields(data)}
+            **signatory_fields(data), **target_fields(data), **place_date.target_fields(data)}
 
 
 def targets(data):
@@ -632,14 +633,12 @@ def selective_pool(data, pool):
 
 
 def person_groups(data):
-    from app.compilation_source_reuse import _form_groups, _signatory_groups
+    from app.compilation_source_reuse import _signatory_groups
     from app.compilation_user_extraction import groups
 
     result = {}
     for group in [*groups(data), *_signatory_groups(data)]:
         result.setdefault(group["name_id"], set()).update(group["targets"])
-    for ids, _, _ in _form_groups(data["catalog"]):
-        result.setdefault(ids[0], set()).update(ids[:9])
     return result
 
 
@@ -693,10 +692,9 @@ def before_change(data, slot, reply, message):
         old = dialogue.get("user_values", {}).get(cid, {}).get("value") or field.get(
             "proposed_value", field.get("value"))
         if old != value and cid in person_groups(data):
-            from app.compilation_source_reuse import _form_groups, _signatory_groups
+            from app.compilation_source_reuse import _signatory_groups
 
-            signer = cid in {g["name_id"] for g in _signatory_groups(data)} or any(
-                ids[0] == cid for ids, _, _ in _form_groups(data["catalog"]))
+            signer = cid in {g["name_id"] for g in _signatory_groups(data)}
             dependent = person_groups(data)[cid] - {cid}
             for other in dependent:
                 archive(dialogue, "field:" + other, reason="identity_changed", message=message)

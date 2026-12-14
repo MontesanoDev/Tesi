@@ -235,7 +235,7 @@ def extraction_case(doc):
 
     from app.compilation_user_extraction import frames
 
-    data, _, _ = prepare(doc)
+    data, _, _ = prepare(doc, select=False)
     data.update(user_extraction_revision=1, user_context=[])
     slot = next(q for q in dialogue.question_pool(data) if q["kind"] == "value")
     slot.update(slot=1, question="Dati del sottoscrittore?")

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 from test_compilation_binding_identity import DIRECTOR, ORDER, ROW, TABLE, source
-from test_compilation_selected_person import NAME, PROFILE, case
+from test_compilation_selected_person import NAME, PROFILE, case, designate
 from test_compilation_source_coverage import form_case
 
 from app.compilation_global import build_global_input, validate_global_proposal
@@ -42,28 +42,27 @@ def choice(text):
     return data, layout, sources
 
 
-@pytest.mark.parametrize('text', [
-    f'Il firmatario scelto per questa domanda è {NAME}.',
-    f'Il firmatario scelto per la domanda è {NAME}.',
-    f'Il firmatario scelto per questa pratica è {NAME}.',
-    f'Il firmatario scelto per la pratica è {NAME}.',
-    f'Il firmatario scelto per questa procedura è {NAME}.',
-    f'Il firmatario scelto per la procedura è {NAME}.',
-    f'Il firmatario designato per questa domanda è {NAME}.',
-    f'Il firmatario designato per questa pratica sarà {NAME}.',
-    f'Il firmatario scelto per questa domanda: {NAME}.',
-    f'Per questa pratica il firmatario scelto è {NAME}.',
-    f'Compila una bozza. Il firmatario scelto per questa domanda è {NAME}, dati dalle SOURCE.',
-    f'Confermo; il firmatario scelto per questa domanda è {NAME}.',
-])
-def test_explicit_scoped_selection_recovers_source_not_user_facts(text):
-    data, layout, sources = choice(text)
+def test_the_users_name_receipt_recovers_source_not_user_facts():
+    """ADR-21: the guarded USER receipt of the name question, not a request sentence."""
+    data, layout, sources = choice('Preparate la domanda.')
+    designate(data)
     result = run(data, layout, sources)
     reused = [f for f in result['fields'] if f.get('source_reuse')]
-    assert len(reused) == 9
+    assert len(reused) == 7  # The name is the USER value; the role is never read from SOURCE.
     assert all(f['source_evidence'] and f['source_reuse']['identity_evidence'] for f in reused)
-    assert data['dialogue']['user_values'] == {}
+    assert set(data['dialogue']['user_values']) == {'p0.s0'}
     assert all(f['source_reuse']['selection_receipt']['provenance'] == 'USER' for f in reused)
+
+
+@pytest.mark.parametrize('text', [
+    f'Il firmatario scelto per questa domanda è {NAME}.',
+    f'Il firmatario designato per questa pratica sarà {NAME}.',
+    f'Per questa pratica il firmatario scelto è {NAME}.',
+    f'Firmerà {NAME}.',
+])
+def test_a_request_sentence_alone_recovers_nothing(text):
+    data, layout, sources = choice(text)
+    assert not any(f.get('source_reuse') for f in run(data, layout, sources)['fields'])
 
 
 @pytest.mark.parametrize('mutation', [
@@ -129,14 +128,14 @@ def inline_case(label='Il sottoscritto', *, table=False, twice=False):
     ('Sottoscrittore', False), ('Il sottoscritto', True), ('La sottoscritta', True),
     ('Firmatario', True), ('Sottoscrittore', True),
 ])
-def test_missing_model_name_uses_its_own_paragraph_not_empty_companion(label, table):
+def test_missing_model_name_asks_its_own_paragraph_not_empty_companion(label, table):
+    from app.compilation_source_reuse import signatory_fields
+
     data, layout, sources = inline_case(label, table=table)
-    result = run(data, layout, sources)
-    recovered = [f for f in result['fields'] if f.get('source_reuse')]
-    assert len(recovered) == 1 and recovered[0]['proposed_value'] == NAME
-    assert recovered[0]['candidate_id'] in layout.slots
-    assert recovered[0]['form_evidence']['paragraph_id'] == data['catalog']['candidates'][
-        recovered[0]['candidate_id']]['context_id']
+    [(cid, field)] = signatory_fields({**data, 'backend_revision': 13}).items()
+    assert cid in layout.slots
+    assert field['form_evidence']['paragraph_id'] == data['catalog']['candidates'][cid][
+        'context_id']
 
 
 @pytest.mark.parametrize('label,table,twice', [
@@ -148,7 +147,11 @@ def test_missing_model_name_uses_its_own_paragraph_not_empty_companion(label, ta
 def test_name_selection_cannot_choose_another_role_signature_or_ambiguous_block(
     label, table, twice,
 ):
+    from app.compilation_source_reuse import signatory_fields
+
     data, layout, sources = inline_case(label, table=table, twice=twice)
+    if not twice:
+        assert not signatory_fields({**data, 'backend_revision': 13})
     assert not any(f.get('source_reuse') for f in run(data, layout, sources)['fields'])
 
 
@@ -411,9 +414,14 @@ def frozen_case(slug):
 
 
 @pytest.mark.parametrize('cid', ['p12.s0', 'p12.s1', 'p12.s2', 'p12.s3', 'p13.s0', 'p13.s1',
-    'p13.s2', 'p13.s3', 'p14.s0', 'p15.s0', 'p51.s0', 'p52.s0', 'p53.s0', 'p53.s1',
+    'p13.s2', 'p13.s3', 'p14.s0', 'p51.s0', 'p52.s0', 'p53.s0', 'p53.s1',
     'p53.s2', 'p53.s4', 'craa:p5.s0'])
-def test_each_original_factual_omission_is_independently_validable_with_frozen_MODEL_USER(cid):
+def test_each_original_factual_omission_waits_for_the_users_name_receipt(cid):
+    """ADR-21: these omissions were recovered from the request sentence naming the signatory.
+
+    Without the guarded USER receipt of the name question nothing is recovered, and the
+    MODEL conditions, facts and bindings stay unchanged.
+    """
     slug, cid = cid.split(':') if ':' in cid else ('minervino', cid)
     data, layout, sources = frozen_case(slug)
     old = reuse_selected_person(data, layout, data['project_id'], sources)
@@ -421,6 +429,18 @@ def test_each_original_factual_omission_is_independently_validable_with_frozen_M
     result = reuse_selected_person({**data, 'backend_revision': 13}, layout,
                                    data['project_id'], sources)
     field = next(f for f in result['fields'] if f['candidate_id'] == cid)
+    assert not grounded(field) and field['written_value'] is None
+    assert result['conditions'] == old['conditions']
+    assert result['facts'] == old['facts'] and result['bindings'] == old['bindings']
+
+
+def test_a_company_omission_is_still_recovered_without_any_name_receipt():
+    data, layout, sources = frozen_case('minervino')
+    old = reuse_selected_person(data, layout, data['project_id'], sources)
+    assert not grounded(next(f for f in old['fields'] if f['candidate_id'] == 'p15.s0'))
+    result = reuse_selected_person({**data, 'backend_revision': 13}, layout,
+                                   data['project_id'], sources)
+    field = next(f for f in result['fields'] if f['candidate_id'] == 'p15.s0')
     assert grounded(field) and field['source_evidence'] and field['written_value'] is None
     assert result['conditions'] == old['conditions']
     assert result['facts'] == old['facts'] and result['bindings'] == old['bindings']

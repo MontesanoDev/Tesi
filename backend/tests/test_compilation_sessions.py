@@ -588,7 +588,7 @@ async def test_real_demo_structural_candidates_verified_separately(api, monkeypa
         "Forma giuridica: Società a responsabilità limitata\nSede legale: Via Test 12, Bari.\n"
         "Direttore tecnico: Nome e cognome Elisa Romano; qualifica professionale Ingegnere; "
         "Ordine professionale di appartenenza Ordine degli Ingegneri di Bari; "
-        "iscrizione professionale simulata n. 8421."
+        "iscrizione professionale n. 8421."
     )
     await source(api, text)
     values = {

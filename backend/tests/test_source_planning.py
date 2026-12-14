@@ -116,8 +116,8 @@ def test_source_from_another_cluster_or_unsearched_requirement_cannot_verify():
 
 
 @pytest.mark.parametrize("text", [
-    "Direttore tecnico: Elisa Romano. Numero di iscrizione professionale simulato: 8421.",
-    "DIRETTORE TECNICO Ing. Elisa Romano - iscrizione professionale simulata n. 8421, "
+    "Direttore tecnico: Elisa Romano. Numero di iscrizione professionale: 8421.",
+    "DIRETTORE TECNICO Ing. Elisa Romano - iscrizione professionale n. 8421, "
     "Ordine degli Ingegneri di Bari",
     "Direttore tecnico: Elisa Romano; iscrizione all'Albo professionale n. 8421.",
 ])

@@ -151,13 +151,12 @@ def operator_case():
     return data, layout, sources
 
 
-def test_operator_condition_waits_for_the_pending_signatory_choice():
+def test_operator_condition_no_longer_waits_for_the_signatory_choice():
+    """ADR-21: the role is not derived from SOURCE, so no destination derived from the name
+    inherits the operator's condition: it is asked with the name, not after it."""
     data, _, _ = operator_case()
     pool = keys(question_pool(data))
-    assert "field:p0.s0" in pool and "condition:c_op" not in pool
-    data["dialogue"]["answers"]["field:p0.s0"] = {"action": "SKIP", "provenance": "USER",
-                                                 "user_quote": "Rinvio"}
-    assert "condition:c_op" in keys(question_pool(data))  # A deferred name no longer waits.
+    assert "field:p0.s0" in pool and "condition:c_op" in pool
 
 
 def test_operator_condition_after_the_choice_covers_the_derived_role():

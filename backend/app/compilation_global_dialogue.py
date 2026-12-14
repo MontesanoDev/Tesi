@@ -322,9 +322,8 @@ dedurre le risposte dalle fonti o dai ruoli aziendali. L'utente può rinviare o
 terminare ed esportare una bozza parziale anche con queste domande aperte.
 
 applicability_contexts contiene le condizioni effettive e le prove già verificate;
-applicability_slots collega ogni valore alle sue sole condizioni. branch_evidence
-separa la scelta USER del ramo, il ruolo SOURCE della persona nella stessa azienda
-e la clausola FORM. Una conferma aggiuntiva rinviata resta una ricevuta SKIP:
+applicability_slots collega ogni valore alle sue sole condizioni. Una conferma
+aggiuntiva rinviata resta una ricevuta SKIP:
 non è un consenso, né da sola smentisce una prova SOURCE. Una richiesta di non
 compilare, una scelta ancora necessaria o un diniego non vanno superati.
 hold_reviews motiva ciascun held_proposal_slot con decision=hold, blocker,
@@ -332,9 +331,6 @@ reason (una frase breve), missing_information ed evidence_quote letterale dal
 contesto. Non inventare il motivo di un vecchio hold: previous_hold può indicare
 reason_status=not_recorded. Non attribuire un'incertezza di un altro ruolo.
 Per un dubbio di applicabilità indica condition_slot e la clausola FORM letterale.
-Non richiedere una conferma USER aggiuntiva del ruolo attuale quando la stessa
-condizione è già verificata con branch_evidence e non c'è un diniego o richiesta
-di lasciare vuoto il campo: quel rinvio non rende assente la prova documentale.
 Un diverso dubbio SOURCE, una destinazione errata, un'attestazione o preferenza
 ancora aperta resta sospeso con la propria citazione. L'assenza dalla lista
 held_proposal_slots non revoca un hold precedente. Il backend verifica i motivi:
@@ -363,8 +359,7 @@ def short_form_text(text, limit=120):
     text = re.sub(r"\([^()]*\)", " ", text or "")
     text = re.sub(r"[☐☑☒]|\[\s*\]|_{2,}|\.{3,}|…", " ", text)
     text = " ".join(text.split()).strip(" :;,.")
-    text = re.sub(r"\s+(?:avente la seguente(?: denominazione)?|che, ai fini dell[’']inserimento "
-                  r"nell[’']elenco, assume la seguente denominazione|denominato)$", "", text)
+    text = re.sub(r"\s+(?:avente la seguente(?: denominazione)?|denominato)$", "", text)
     return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
 
 
@@ -495,6 +490,9 @@ def continuation_receipt(dialogue, *, newly_held=False):
                    and r.get("write_authorized") is False]:
         parts.append(f"Ho registrato la decisione su {labels(records)}; non scrive ancora "
                      "nel modulo.")
+    if kept := latest.get("kept_decisions"):
+        names = "; ".join(dict.fromkeys(shown(text) for text in kept))
+        parts.append(f"Restano valide le scelte che avevi già indicato: {names}.")
     if records := [r for r in accepted if r["action"] in {"SKIP", "UNKNOWN", "REFUSE"}]:
         parts.append(f"Rinviato, lascio vuoto: {labels(records, 'form_clause')}.")
     if latest.get("discarded_proposals"):
@@ -555,6 +553,7 @@ def _extension(labels, clause=""):
 def question_pool(data, *, selective=False, all_targets=False):
     from app.compilation_branch_evidence import capacity_choice_valid
     from app.compilation_procedural_consent import questions as consent_questions
+    from app.compilation_profile import generic
     from app.compilation_source_reuse import (
         equivalent_clause,
         pending_signatory_conditions,
@@ -571,6 +570,9 @@ def question_pool(data, *, selective=False, all_targets=False):
     prepared = {f["candidate_id"]: f for f in audit.get("fields", [])}
     signatory = signatory_fields(data)
     prepared.update(signatory)
+    from app import compilation_place_date as place_date
+
+    prepared.update(place_date.target_fields(data))  # ADR-18: asked and written.
     fields = [f for f in prepared.values()
               if f.get("form_evidence") and not f.get("validation_errors")]
     unassessed_role_fields = {cid for target in source_role_coverage(data)
@@ -601,10 +603,10 @@ def question_pool(data, *, selective=False, all_targets=False):
     if data.get("dialogue_state_revision") == 1:
         # Its data stay empty whatever the answer: the question could change nothing.
         peers |= other_capacity_branches(data, only_valid=True)
-    # Options of a derived capacity group are marked by the explicit choice or the receipt
-    # link, never by a condition receipt: gaining a FORM target is not a new destination.
+    # Options of a derived capacity group are marked by the explicit choice, never by a
+    # condition receipt: gaining a FORM target is not a new destination.
     derived_options = {cid for g in audit.get("choice_groups", {}).values()
-                       if g.get("origin") in {"FORM_capacity_choice", "FORM_receipt_link"}
+                       if g.get("origin") == "FORM_capacity_choice"
                        for cid in g.get("options", {})}
     closed_options = incompatible_option_conditions(data) if not all_targets else set()
     requested = set(dialogue.get("requested_keys", []))
@@ -701,9 +703,9 @@ def question_pool(data, *, selective=False, all_targets=False):
             capacity_choice_valid(data, cid) for cid in group["options"])
         if (group["validation"] != "GROUNDED_GROUP"
                 or "choice:" + key in answers and not stale
-                or not capacity and (group["selection"] == "unknown"
-                                     or not group["min_selected"])):
-            continue
+                or not capacity and (group["selection"] == "unknown" or not group[
+                    "min_selected"] and not (generic(data) and group["selection"] == "single"))):
+            continue  # ADR-17: a single-choice group is asked even when it may stay empty.
         conditions = {c for keys in group["applicable"].values() for c in keys} if capacity else (
             set(group["conditions"]) | {
                 c for f in audit.get("fields", []) if f.get("choice_group_id") == key
@@ -881,10 +883,6 @@ def _review_fingerprint(data, candidate):
         "destination": candidate,
         "template_sha256": data["catalog"].get("template_sha256"),
         "candidate": data["catalog"]["candidates"].get(candidate["candidate_id"])}
-    if any((condition or {}).get("branch_evidence") for condition in conditions.values()):
-        # Only these proposals need review of the newly exposed conjunction.
-        # Old holds still block export until explicitly reassessed, never on version alone.
-        material["applicability_context_version"] = 1
     return hashlib.sha256(json.dumps(material, ensure_ascii=False, sort_keys=True,
                                      separators=(",", ":")).encode()).hexdigest()
 
@@ -929,55 +927,8 @@ def _applicability_contexts(data, proposals, audited):
             **({"form_clause": deepcopy(condition["form_clause"])}
                if condition.get("form_clause") else {}),
             "grounding_basis": condition.get("grounding_basis"),
-            "user_receipt": deepcopy(receipt),
-            **({"branch_evidence": deepcopy(condition["branch_evidence"])}
-               if condition.get("branch_evidence") else {})})
+            "user_receipt": deepcopy(receipt)})
     return contexts, {c["condition_key"]: c["slot"] for c in contexts}
-
-
-def _redundant_role_confirmation(data, proposal, value, context, review, previous_record):
-    """Reject only a cited request to reconfirm the very role already proved.
-
-    A true status alone, an absent reason or a changed fingerprint never releases
-    a hold. The single supported missing-information grammar is literal and
-    role-parametric; other explanations remain protected, not guessed equivalent.
-    """
-    from app.requirement_checks import normalized_form_text as norm
-
-    condition = next((c for c in context["applicability_contexts"]
-                      if c["slot"] == review.condition_slot), {})
-    branch = condition.get("branch_evidence") or {}
-    field = next(f for f in data["audit"]["fields"]
-                 if f["candidate_id"] == proposal["candidate_id"])
-    fact = data["audit"].get("facts", {}).get(field.get("fact_id") or field.get(
-        "proposed_fact_id"), {})
-    check = field.get("subject_binding") or {}
-    answers = (data.get("dialogue") or {}).get("answers", {})
-    return bool(
-        review.blocker == "applicability" and branch
-        and norm(review.missing_information) == norm(
-            "Conferma del ruolo attuale di " + branch.get("role", ""))
-        and condition.get("result") == "true"
-        and condition.get("grounding_basis") == "verified_FORM_USER_SOURCE_branch"
-        and branch.get("subject") == fact.get("subject")
-        and branch.get("binding_id") == check.get("binding_id")
-        and check.get("result") == "literal_match" and not check.get("validation_errors")
-        and fact.get("validation") == "GROUNDED_PROPOSAL" and fact.get("entity") == "person"
-        and proposal["selectable"] and field.get("kind") == "data"
-        and condition.get("condition_key") in field.get("conditions", [])
-        and proposal["candidate_id"] in data["audit"]["conditions"][
-            condition["condition_key"]].get("applies_to", [])
-        and all(c["result"] == "true" for c in context["applicability_contexts"]
-                if c["slot"] in value["applicability_slots"])
-        and answers.get("field:" + proposal["candidate_id"], {}).get("action") not in {
-            "SKIP", "UNKNOWN", "REFUSE"}
-        and answers.get("condition:" + condition.get("condition_key", ""), {}).get(
-            "action") != "REFUSE"
-        and previous_record.get("blocker") not in {"source", "form", "user_decision", "other"}
-        and (not previous_record.get("missing_information") or norm(
-            previous_record["missing_information"]) == norm(review.missing_information))
-        and norm(review.evidence_quote) == norm(
-            (condition.get("form_evidence") or {}).get("quote", "")))
 
 
 def _strings(item):
@@ -1197,26 +1148,7 @@ def _hold_updates(data, proposals, context, plan, review_id, pool=None, irregula
         repeated = irregular["repeated_references"].get(review.proposal_slot)
         validation = ("UNANCHORED_QUOTE" if not anchored else
                       "REPEATED_REFERENCE" if repeated else "RECORDED")
-        if validation == "RECORDED" and not unresolved and _redundant_role_confirmation(
-                data, proposals[review.proposal_slot - 1], value, context, review,
-                records.get(cid, {})):
-            redundant.add(cid)
-        from app.compilation_temporal_hold import comparison_proof
-
-        original = records.get(cid, {})
-        temporal = comparison_proof(data, cid, review.model_dump(),
-            context.get('_validation_sources', []), context.get('_validation_project_id'),
-            context.get('reference_date')) if (
-                validation == 'RECORDED' and not unresolved and not repeated
-                and (not original or all(original.get(k) == getattr(review, k)
-                     for k in ('blocker', 'reason', 'missing_information',
-                               'evidence_quote')))) else None
-        if temporal:
-            redundant.add(cid)
-        notes[cid] = {**review.model_dump(), "reason_validation": (
-            'REJECTED_TEMPORAL_COMPARISON' if temporal else
-            "REJECTED_REDUNDANT_ROLE_CONFIRMATION" if cid in redundant else validation),
-            **({'temporal_comparison': temporal} if temporal else {})}
+        notes[cid] = {**review.model_dump(), "reason_validation": validation}
         if pool is None:
             continue
         notes[cid]["reason_status"] = "recorded" if validation == "RECORDED" else "unverified"
@@ -2208,6 +2140,21 @@ def condition_receipts(data, slot, record, reply):
     return receipts
 
 
+EXPLICIT_DECISIONS = {"CONDITION_TRUE", "CONDITION_FALSE", "VALUE"}
+
+
+def kept_decision(data, slot, reply, answers):
+    """True when a deferral (UNKNOWN/SKIP) meets an explicit USER decision on the same key."""
+    from app.compilation_profile import generic
+
+    if not generic(data) or slot["kind"] not in {"applicability", "choice"} or (
+            reply.action not in {"UNKNOWN", "SKIP"}):
+        return False
+    keys = [slot["key"], *("condition:" + c for c in slot.get("condition_ids", [])[1:])]
+    return any(answers.get(k, {}).get("action") in EXPLICIT_DECISIONS
+               and answers[k].get("provenance") == "USER" for k in keys)
+
+
 def apply_replies(project_id, session_id, version, replies, message, unaccepted_slots=(),
                   scope_verifications=None, unaccepted_reasons=None, value_extractions=(),
                   addressed_keys=(), addressed_from=1, ignored_quotes=(), earlier_turn=None):
@@ -2248,12 +2195,15 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
         from app import compilation_user_extraction as extraction
 
         fields.update(extraction.target_fields(data))
+        from app import compilation_place_date as place_date
+
+        fields.update(place_date.target_fields(data))
         name_ids = {g["name_id"] for g in extraction.groups(data)}
         if extraction.enabled(data):
             dialogue["latest_extraction_issues"] = []
         answers, user_values = dialogue.setdefault("answers", {}), dialogue.setdefault(
             "user_values", {})
-        errors, changed, accepted, refused = [], False, [], {}
+        errors, changed, accepted, refused, kept_labels = [], False, [], {}, []
         # P3: alternatives/uncertainty are judged by the semantic reply guard upstream;
         # only a disjunction on a literal value itself remains a backend veto.
         guarded = data.get("dialogue_revision") == 1
@@ -2407,6 +2357,12 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                                      "form_clause": f"i dati collegati a «{refusal_label(slot)}»"})
                     changed = True
                     continue
+                if kept_decision(data, slot, reply, answers):
+                    # A generic deferral neither replaces nor archives an explicit decision
+                    # (real run of 11 December 2026: «non fornisco altre scelte» superseded the
+                    # choice already stated in the request). A refusal or a new answer does.
+                    kept_labels.append(refusal_label(slot))
+                    continue
                 if conversation.enabled(data) and slot["kind"] != "value":
                     # Retain superseded decisions without granting any new authority.
                     old = answers.get(slot["key"])
@@ -2425,7 +2381,8 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
 
         # Why each reply was not used: the guard's verdict code or the backend check, so that
         # only the missing clarification is asked. The model's own rationale is never shown.
-        dialogue["latest_turn"] = {"accepted": accepted, "unaccepted": [
+        dialogue["latest_turn"] = {"accepted": accepted, **(
+            {"kept_decisions": kept_labels} if kept_labels else {}), "unaccepted": [
             {"label": refusal_label(slots[n]), "kind": slots[n]["kind"], "key": slots[n]["key"],
              "question": slots[n].get("question", ""),
              "origin": "ROUTER" if slots[n].get("direct_instruction") else "USER_ANSWER",
@@ -2509,7 +2466,8 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                 _save(get_storage_path().resolve() / data["artifact_path"] / name,
                       data["audit"], "")
                 data["review_audit_name"] = name
-            data["audit"] = extraction.restore_fields(data, data["audit"])
+            data["audit"] = place_date.restore_fields(
+                data, extraction.restore_fields(data, data["audit"]))
             extraction.mark_usable(data, accepted)
             if implied := conversation.imply_label_receipts(data):
                 dialogue["latest_turn"]["implied_labels"] = implied
@@ -2580,7 +2538,7 @@ def checked_user_fields(row, state, request):
     """Export only values previously grounded in a reply to a backend-owned slot."""
     data = state["global_compilation"]
     dialogue = data.get("dialogue") or {}
-    from app.compilation_branch_evidence import effective_user_values, receipt_choice_value
+    from app.compilation_branch_evidence import effective_user_values
 
     values = effective_user_values(data)
     from app.compilation_form_applicability import blocked_fields as inapplicable
@@ -2622,12 +2580,7 @@ def checked_user_fields(row, state, request):
             group = data["audit"].get("choice_groups", {}).get(key, {})
             answer = dialogue.get("answers", {}).get("choice:" + str(key), {})
             options = list(group.get("options", {}))
-            linked_receipt = receipt_choice_value(data, cid) == user
-            if linked_receipt:
-                if (group.get("validation") != "GROUNDED_GROUP" or cid not in options
-                        or field.get("choice_group_id") != key or user["value"] is not True):
-                    raise HTTPException(422, "Ricevuta USER non associata alla casella FORM")
-            elif (group.get("validation") != "GROUNDED_GROUP" or cid not in options
+            if (group.get("validation") != "GROUNDED_GROUP" or cid not in options
                     or field.get("choice_group_id") != key or answer.get("action") != "VALUE"
                     or answer.get("provenance") != "USER" or answer.get("selected_options") is None
                     or user["user_quote"] != answer.get("user_quote") or

@@ -59,8 +59,8 @@ def test_new_sessions_get_the_complete_sections_profile_without_any_variable():
         "identifier_type_revision": 1, "role_proof_revision": 1,
         "conversation_turn_revision": 1, "checkbox_policy_revision": 1,
         "dialogue_state_revision": 1,
-        "export_completeness_revision": 1}
-    assert PROFILE_NAME == "sezioni-2026-11-05"
+        "export_completeness_revision": 1, "generic_revision": 1}
+    assert PROFILE_NAME == "sezioni-2026-12-14"
 
 
 @pytest.mark.parametrize("stale", [
@@ -201,7 +201,7 @@ def test_the_emergency_switch_recreates_the_profile_before_the_form_scope_adopti
             "identifier_type_revision": 1, "role_proof_revision": 1,
         "conversation_turn_revision": 1, "checkbox_policy_revision": 1,
         "dialogue_state_revision": 1,
-        "export_completeness_revision": 1} == SECTIONS
+        "export_completeness_revision": 1, "generic_revision": 1} == SECTIONS
     assert "text_checkbox_revision" not in state
 
 
@@ -219,10 +219,11 @@ def test_the_emergency_switch_recreates_the_profile_before_the_structural_stabil
             "identifier_type_revision": 1, "role_proof_revision": 1,
         "conversation_turn_revision": 1, "checkbox_policy_revision": 1,
         "dialogue_state_revision": 1,
-        "export_completeness_revision": 1} == SECTIONS
+        "export_completeness_revision": 1, "generic_revision": 1} == SECTIONS
 
 
-@pytest.mark.parametrize("profile", [*(set(PREVIOUS) - {"sezioni-2026-10-30-r2"}),
+@pytest.mark.parametrize("profile", [*(set(PREVIOUS) - {"sezioni-2026-10-30-r2",
+                                                          "sezioni-2026-11-05"}),
                                      "checkbox-testuali-2026-10-26", "storico"])
 def test_previous_profiles_do_not_enable_user_extraction(monkeypatch, profile):
     monkeypatch.setenv("MAPI_COMPILATION_PROFILE", profile)
@@ -258,3 +259,13 @@ def test_text_checkbox_catalog_is_automatic_but_old_sessions_are_not_upgraded():
     assert reopened.text_checkbox_revision == 0
     assert "p0.txcb0" not in build_compilation_catalog(reopened)["candidates"]
     assert json.loads(row["state_json"])["global_compilation"] == previous
+
+
+def test_the_profile_measured_on_11_december_keeps_its_flags(monkeypatch):
+    # Flags only: the rules removed by ADR-21 are gone for every profile on this branch.
+    # The measured v4 engine is reproduced from the tag v4-misurato.
+    monkeypatch.setenv("MAPI_COMPILATION_PROFILE", "sezioni-2026-11-05")
+    state = adapter.initial_state(inspect_docx(rev2.form_docx(3)))
+    assert revisions(state) == PREVIOUS["sezioni-2026-11-05"]
+    assert "generic_revision" not in state
+    assert {**PREVIOUS["sezioni-2026-11-05"], "generic_revision": 1} == SECTIONS

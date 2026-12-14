@@ -4,7 +4,8 @@ Manual Minervino test (29 Oct): after the company option was decided, the USER w
 whether the «studio associato» and «consorzio stabile» options applied. A positive answer is
 never silently combined with the decided option and a negative one marks nothing; each answer
 only made the decided choice unverifiable. Their conditions stay open, nothing is excluded.
-Synthetic FORM, no Minervino data.
+Synthetic FORM, no Minervino data. ADR-21: the option is decided by the explicit USER choice
+of the capacity group, never by a representation condition receipt alone.
 """
 
 import json
@@ -15,6 +16,8 @@ from test_compilation_catalog import encoded, native_checkbox
 
 from app import compilation_branch_evidence as branches
 from app import compilation_scope_review as scope
+from app.compilation_chat import ClarificationReply
+from app.compilation_choices import user_choice
 from app.compilation_global import build_global_input, validate_global_proposal
 from app.compilation_global_dialogue import question_pool
 from app.docx_templates import inspect_docx
@@ -65,7 +68,7 @@ def case():
     return data, layout, deepcopy(audit)
 
 
-def decide(data, layout, validated, action='CONDITION_TRUE'):
+def decide(data, layout, validated, action='CONDITION_TRUE', choose_box=True):
     receipt = {'provenance': 'USER', 'action': action, 'applies': action == 'CONDITION_TRUE',
                'ambiguity_check': 'SEMANTIC_GUARD', 'question': 'Confermi: ' + LABEL + '?',
                'user_quote': 'Confermo: società di ingegneria tramite il suo legale '
@@ -73,8 +76,34 @@ def decide(data, layout, validated, action='CONDITION_TRUE'):
     receipt['scope_validation'] = scope.proof(
         scope.target(data, 'condition:company', ['p4.s0']), receipt)
     data['dialogue']['answers']['condition:company'] = receipt
-    return {**data, 'audit': branches.reconcile_branches(
+    derived = {**data, 'audit': branches.reconcile_branches(
         {**data, 'audit': deepcopy(validated)}, layout, 'alpha', [])}
+    if action == 'CONDITION_TRUE' and choose_box:
+        choose(derived)
+    else:
+        for key in [k for k in derived['dialogue']['answers'] if k.startswith('choice:')]:
+            derived['dialogue']['answers'][key] = {
+                'provenance': 'USER', 'action': action, 'user_quote': 'Rinvio la scelta.'}
+        derived['dialogue']['user_values'] = {}
+    return {**derived, 'audit': branches.reconcile_branches(
+        {**derived, 'audit': deepcopy(validated)}, layout, 'alpha', [])}
+
+
+def choose(data):
+    """The receipt of the explicit capacity choice, as apply_replies records it."""
+    slot = next(q for q in question_pool(data) if q['kind'] == 'choice')
+    response = ClarificationReply(slot=1, action='VALUE', value=LABEL,
+                                  user_quote='Scegliamo: ' + LABEL + '.',
+                                  selected_options=[slot['field_ids'].index(CID) + 1])
+    record = {'action': 'VALUE', 'user_quote': response.user_quote, 'provenance': 'USER',
+              'label': slot['label'], 'ambiguity_check': 'SEMANTIC_GUARD',
+              'question': slot['question'], 'affected_fields': list(slot['field_ids']),
+              'selected_options': response.selected_options, 'value': LABEL}
+    record['scope_validation'] = scope.proof(
+        scope.target(data, slot['key'], slot['field_ids']), response)
+    for cid, chosen in user_choice(data, slot, response).items():
+        data['dialogue']['user_values'][cid] = {**chosen, 'previous': None}
+    data['dialogue']['answers'][slot['key']] = record
 
 
 def asked(data):
@@ -107,7 +136,7 @@ def test_revoking_the_decision_reopens_the_alternatives():
 
 def test_incompatible_positive_answers_mark_nothing_and_ask_one_explicit_choice():
     data, layout, validated = case()
-    after = decide(data, layout, validated)
+    after = decide(data, layout, validated, choose_box=False)
     receipt = {'provenance': 'USER', 'action': 'CONDITION_TRUE', 'applies': True,
                'ambiguity_check': 'SEMANTIC_GUARD', 'question': 'Confermi: Mandatario?',
                'user_quote': 'Sì, partecipiamo anche come mandatario.',

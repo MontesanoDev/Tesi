@@ -599,7 +599,8 @@ async def test_director_data_are_checked_individually_against_demo_source(chat):
     form = await engineering_form(client)
     text = (Path(__file__).resolve().parents[2] / "demo-documents/generalita-mapi.md").read_text()
     director = text.split("### Ing. Elisa Romano")[1].split("### Arch.")[0]
-    director = "Ing. Elisa Romano" + director
+    # ADR-21: the SOURCE-format qualifier «simulato/a» is not part of any label rule.
+    director = re.sub(r"\s+simulat[oa]\b", "", "Ing. Elisa Romano" + director)
     await global_source(client, director)
     replies.extend([
         plan("mixed", form["id"], "società di ingegneria direttore tecnico"),

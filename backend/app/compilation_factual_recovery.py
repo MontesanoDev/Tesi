@@ -11,6 +11,7 @@ from copy import deepcopy
 
 from app.compilation_attribution import check_source_target
 from app.compilation_global import _binding_check, _form_bindings, _role_contexts
+from app.compilation_profile import generic
 from app.compilation_role_records import _property, _text, typed_property
 from app.compilation_sessions import validate_value
 
@@ -154,7 +155,7 @@ def recover(data, audit, layout, project_id, sources):
                        'owner_conditions_preserved': deepcopy(owner.get('condition_checks', {}))}
         if method is None:
             continue
-        target = check_source_target(cid, catalog, fact)
+        target = check_source_target(cid, catalog, fact, clause_subjects=generic(data))
         if target['validation_codes'] or not fact.get('source_evidence'):
             continue
         proof = fact['source_evidence'][0]

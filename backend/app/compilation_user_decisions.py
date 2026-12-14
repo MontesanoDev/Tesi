@@ -32,6 +32,8 @@ def compact_question(question, lines, entries=()):
 
 
 def decision_questions(data, reserved_ids=()):
+    from app.compilation_profile import generic
+
     if (data.get("audit") or {}).get("version") != 12:
         return []
     catalog = data["catalog"]
@@ -187,7 +189,9 @@ def decision_questions(data, reserved_ids=()):
             append("designation", role, ids, [proof(paragraph)],
                    f"Chi designi come {role[:1].lower() + role[1:]}? Non lo ricavo dai ruoli "
                    "aziendali.")
-        elif re.match(r"\s*Luogo e data\b", text, re.I) and "text_with_fields" in paragraph:
+        elif (not generic(data) and re.match(r"\s*Luogo e data\b", text, re.I)
+              and "text_with_fields" in paragraph):
+            # From the generic revision the place and date are value questions (ADR-18).
             append("location_date", "Luogo e data della domanda", ids, [proof(paragraph)],
                    "Quali luogo e data indichi?")
     return pool

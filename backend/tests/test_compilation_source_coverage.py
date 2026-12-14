@@ -7,10 +7,16 @@ from io import BytesIO
 import pytest
 from docx import Document
 from test_compilation_binding_identity import DIRECTOR, ORDER, ROW, TABLE, identity_case
-from test_compilation_selected_person import NAME, PROFILE, case, reused
+from test_compilation_selected_person import NAME, PROFILE, case, designate, reused
 
 from app.compilation_global import build_global_input, validate_global_proposal
 from app.docx_templates import inspect_docx
+
+
+def named():
+    data, layout, sources = case()
+    data["dialogue"] = {"answers": {}, "user_values": {}}
+    return designate(data), layout, sources
 
 
 def chosen():
@@ -28,20 +34,28 @@ def chosen():
     return data, layout, sources
 
 
-def test_registered_choice_reuses_nine_source_properties_without_new_user_value():
+def test_a_condition_receipt_quoting_a_name_is_not_a_selection():
+    """ADR-21: only the USER answer to the FORM-owned name question names the person."""
     from app.compilation_source_reuse import source_reuse_requested
 
     data, layout, sources = chosen()
     before = copy.deepcopy(data)
+    assert not source_reuse_requested(data)
+    assert not any(f.get("source_reuse") for f in reused(data, layout, sources)["fields"])
+    assert data == before
+
+
+def test_the_name_receipt_reuses_seven_source_properties():
+    from app.compilation_source_reuse import source_reuse_requested
+
+    data, layout, sources = named()
+    before = copy.deepcopy(data)
     assert source_reuse_requested(data)
-    audit = reused(data, layout, sources)
-    fields = [f for f in audit["fields"] if f.get("source_reuse")]
-    assert len(fields) == 9 and data == before
-    name = next(f for f in fields if f["candidate_id"] == "p0.s0")
-    assert name["proposed_value"] == NAME and name["source_evidence"]
-    assert name["source_reuse"]["selection_receipt"]["action"] == "CONDITION_TRUE"
+    fields = [f for f in reused(data, layout, sources)["fields"] if f.get("source_reuse")]
+    assert len(fields) == 7 and data == before and "p0.s0" not in {
+        f["candidate_id"] for f in fields}
+    assert all(f["source_reuse"]["selection_receipt"]["action"] == "VALUE" for f in fields)
     assert all(f["written_value"] is None and f["semantic_review_required"] for f in fields)
-    assert data["dialogue"]["user_values"] == {}
 
 
 @pytest.mark.parametrize("quote", [
@@ -85,12 +99,17 @@ def test_selection_keeps_identity_receipt_and_source_constraints(change):
     assert not any(f.get("source_reuse") for f in reused(data, layout, sources)["fields"])
 
 
+def cf_field(data):
+    fields = (data.get("audit") or data)["fields"]
+    return next(f for f in fields if f["candidate_id"] == "p1.s3")
+
+
 def test_binding_rejected_proposal_can_be_superseded_only_by_independent_matching_source():
-    data, layout, sources = chosen()
-    target = data["audit"]["fields"][0]
+    data, layout, sources = named()
+    target = cf_field(data)
     data["audit"]["facts"]["biography"] = {
         "validation": "GROUNDED_PROPOSAL", "subject": NAME, "entity": "person",
-        "property": "nome", "value": NAME}
+        "property": "cf", "value": "NREADA85A52L219R"}
     target.update(proposal={"fact_id": "biography", "disposition": "conditional"},
                   validation="REVIEW_REQUIRED",
                   validation_errors=["Binding di ruolo rifiutato"])
@@ -98,21 +117,20 @@ def test_binding_rejected_proposal_can_be_superseded_only_by_independent_matchin
     recovered = next(f for f in audit["fields"] if f["candidate_id"] == target["candidate_id"])
     assert recovered["source_reuse"]["original_validation_errors"] == target["validation_errors"]
     assert recovered["proposal"] == target["proposal"]
-    assert audit["unassigned_count"] == data["audit"]["unassigned_count"] - 8
+    assert audit["unassigned_count"] == data["audit"]["unassigned_count"] - 6
     assert recovered["proposal_grounding"] == "GROUNDED_PROPOSAL"
-    for mutation in [{"value": "Bea Mori"}, {"subject": "Bea Mori"},
+    for mutation in [{"value": "MROBEA86A52F205L"}, {"subject": "Bea Mori"},
                      {"validation": "REJECTED"}]:
         bad = copy.deepcopy(data)
         bad["audit"]["facts"]["biography"].update(mutation)
-        field = reused(bad, layout, sources)["fields"][0]
-        assert not field.get("source_reuse")
+        assert not cf_field(reused(bad, layout, sources)).get("source_reuse")
 
 
 def test_explicit_model_alternatives_or_user_override_remain_protected():
-    data, layout, sources = chosen()
-    target = data["audit"]["fields"][0]
-    target.update(proposal={"disposition": "review"}, alternatives=[{"value": "Bea Mori"}])
-    assert not reused(data, layout, sources)["fields"][0].get("source_reuse")
+    data, layout, sources = named()
+    cf_field(data).update(proposal={"disposition": "review"},
+                          alternatives=[{"value": "MROBEA86A52F205L"}])
+    assert not cf_field(reused(data, layout, sources)).get("source_reuse")
     data["dialogue"]["user_values"]["p1.s3"] = {"value": "dato USER"}
     assert not next(f for f in reused(data, layout, sources)["fields"]
                     if f["candidate_id"] == "p1.s3").get("source_reuse")
@@ -121,18 +139,18 @@ def test_explicit_model_alternatives_or_user_override_remain_protected():
 def test_narrator_can_review_source_reuse_while_retaining_failed_original_binding():
     from app.compilation_global_dialogue import model_context, question_pool
 
-    data, layout, sources = chosen()
+    data, layout, sources = named()
     data["audit"]["fields"][0]["subject_binding"] = {
         "result": "review_required", "form_evidence": None}
     data["audit"] = reused(data, layout, sources)
     context = model_context(data, question_pool(data))
-    assert len(context["document_values"]) == 10
+    assert len(context["document_values"]) == 8  # Seven reused properties and the operator.
     assert any(role["subject"] == NAME for role in context["role_contexts"])
     assert data["audit"]["fields"][0]["subject_binding"]["form_evidence"] is None
 
 
 def test_a_later_direct_signatory_deferral_is_not_replaced_by_an_older_condition_choice():
-    data, layout, sources = chosen()
+    data, layout, sources = named()
     data["dialogue"]["answers"]["field:p0.s0"] = {
         "action": "SKIP", "provenance": "USER", "user_quote": "Il firmatario lo decidiamo dopo"}
     assert not any(f.get("source_reuse") for f in reused(data, layout, sources)["fields"])

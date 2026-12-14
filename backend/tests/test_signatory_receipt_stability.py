@@ -66,5 +66,5 @@ def test_missing_signatory_form_still_gets_a_backend_question():
     field.pop('form_evidence')
     field.pop('label')
     prepared = signatory_fields(data)['p0.s0']
-    assert prepared['label'] == 'Il sottoscritto'
+    assert prepared['label'] == 'Nome del firmatario della domanda'
     assert prepared['form_evidence']['paragraph_id'] == 'paragraph:0'

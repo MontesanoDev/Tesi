@@ -45,11 +45,11 @@ WITH = ROOT + " nel caso di rappresentante munito di idonei poteri"
 WITHOUT = ROOT + " in assenza di rappresentante munito di idonei poteri"
 
 
-def test_verified_parent_denial_reaches_alias_other_sections_and_person_cells():
+def test_verified_parent_denial_reaches_alias_and_children_of_its_own_section():
     decision = branch_field("decision", ROOT, proof=False)
-    dependents = [branch_field("name", "STUDIO ASSOCIATO", entity="person", section="other"),
-                  branch_field("with", WITH, section="with"),
-                  branch_field("without", WITHOUT, entity="person", section="without")]
+    dependents = [branch_field("name", "STUDIO ASSOCIATO"),
+                  branch_field("with", WITH),
+                  branch_field("without", WITHOUT)]
     s = state(decision, *dependents)
     before = deepcopy(decision)
     synchronize(s)
@@ -132,10 +132,21 @@ def test_contradictory_verified_facts_leave_dependency_unknown_and_preserve_deci
     assert dependent["status"] == "AMBIGUOUS"
 
 
+def test_no_heading_wording_widens_a_condition_to_other_sections_or_subjects():
+    """ADR-21: the owner of a condition is its reviewed section and subject; a FORM heading
+    phrase no longer makes it the operator of the whole FORM."""
+    decision = branch_field("decision", ROOT, proof=False)
+    dependents = [branch_field("name", "STUDIO ASSOCIATO", entity="person", section="other"),
+                  branch_field("with", WITH, section="with"),
+                  branch_field("without", WITHOUT, entity="person", section="without")]
+    synchronize(state(decision, *dependents))
+    assert all(f["status"] == "AMBIGUOUS" and not f.get("applicability") for f in dependents)
+
+
 def test_repeated_branch_questions_deduplicate_cells_then_ask_parent_before_children():
-    fields = [branch_field("one", ROOT, entity="person"),
-              branch_field("two", "STUDIO ASSOCIATO", section="second"),
-              branch_field("child", WITHOUT, section="third")]
+    fields = [branch_field("one", ROOT),
+              branch_field("two", "STUDIO ASSOCIATO"),
+              branch_field("child", WITHOUT)]
     s = state(*fields)
     synchronize(s)
     slots = s["chat_workflow"]["pending_clarifications"]

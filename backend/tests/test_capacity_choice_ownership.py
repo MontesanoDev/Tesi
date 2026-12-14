@@ -95,10 +95,10 @@ def test_a_deferred_choice_is_never_asked_again():
     assert not kind(later, 'choice') and branches.effective_user_values(later) == {}
 
 
-def test_a_representation_link_still_owns_the_region_without_a_question():
+def test_a_representation_receipt_marks_no_box_and_the_choice_is_asked():
     import test_representation_checkbox_receipt as receipt
 
     data, layout = receipt.case()
     derived = receipt.derive(data, layout)
-    assert branches.effective_user_values(derived)[receipt.CID]['value'] is True
-    assert not kind(derived, 'choice')
+    assert receipt.CID not in branches.effective_user_values(derived)
+    assert kind(derived, 'choice')

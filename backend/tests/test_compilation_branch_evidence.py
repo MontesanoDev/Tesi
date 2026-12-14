@@ -217,181 +217,31 @@ def reconciled(data, layout, sources):
     return reconcile_branches(data, layout, "alpha", sources)
 
 
-def test_composed_branch_requires_distinct_user_form_and_named_source_proofs():
+def test_a_branch_is_never_proved_by_combining_receipt_form_and_source():
+    """ADR-21: the composed FORM/USER/SOURCE proof of a branch was removed. The dependent
+    condition stays open even when the request, the FORM and a SOURCE role agree."""
     data, layout, sources = case()
     before = copy.deepcopy(data)
     result = reconciled(data, layout, sources)
     assert data == before
     condition = result["conditions"]["technical"]
-    assert condition["result"] == "true"
-    proof = condition["branch_evidence"]
-    assert proof["receipt_key"] == "condition:company"
-    assert proof["role"] == "Responsabile Tecnico" and proof["subject"] == "Nora Serra"
-    assert proof["operator"] == "Vega S.r.l." and proof["source_evidence"]
+    assert condition["result"] == "unknown" and "branch_evidence" not in condition
     for field in result["fields"]:
         if field["candidate_id"] in {"p6.s0", "p7.s0"}:
-            assert field["condition_checks"]["technical"]["result"] == "true"
-            assert field["written_value"] is None
-    assert data["dialogue"]["answers"]["condition:technical"]["action"] == "SKIP"
+            assert field["condition_checks"]["technical"]["result"] == "unknown"
 
 
-def test_explicit_confirmation_prefix_does_not_change_the_registered_subject():
+def test_a_condition_receipt_alone_never_marks_a_box():
+    """ADR-21: no box is derived from a condition receipt; only an explicit choice marks it."""
     data, layout, sources = case()
-    receipt = data['dialogue']['answers']['condition:company']
-    receipt['user_quote'] = ('Confermo quanto già indicato nella richiesta iniziale: '
-                             + receipt['user_quote'])
-    assert reconciled(data, layout, sources)['conditions']['technical']['result'] == 'true'
-
-
-def test_unknown_cardinality_does_not_trust_an_arbitrary_user_value_receipt_key():
-    data, layout, sources = case()
-    data['audit'] = reconciled(data, layout, sources)
-    value = copy.deepcopy(data['audit']['receipt_choice_values']['p3.cb0'])
-    data['audit'].pop('receipt_choice_values')
-    data['dialogue']['user_values']['p3.cb0'] = value
-    from app.compilation_choices import materialize_choices
-
-    with pytest.raises(ValueError, match='ricevuta'):
-        materialize_choices(data, [], ['p3.cb0'])
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        "no_receipt",
-        "false",
-        "uncertain",
-        "other_type",
-        "generic_yes",
-        "quoted_choice",
-        "wrong_scope",
-        "wrong_form",
-        "other_company",
-        "other_person",
-        "other_role",
-        "negative_role",
-        "hypothetical",
-        "role_missing",
-        "binding_rejected",
-        "fact_rejected",
-        "general_source",
-        "direct_denial",
-        "role_conflict",
-    ],
-)
-def test_missing_or_non_equivalent_proofs_cannot_prove_branch(change):
-    data, layout, sources = case()
-    receipt = data["dialogue"]["answers"]["condition:company"]
-    cond = data["audit"]["conditions"]["technical"]
-    if change == "no_receipt":
-        data["dialogue"]["answers"].pop("condition:company")
-    elif change == "false":
-        receipt.update(applies=False, action="CONDITION_FALSE")
-    elif change == "uncertain":
-        receipt["user_quote"] = "Forse Vega S.r.l. partecipa come società di ingegneria."
-    elif change == "other_type":
-        receipt["user_quote"] = "Vega S.r.l. partecipa come società di professionisti."
-    elif change == "generic_yes":
-        receipt["user_quote"] = "Sì."
-    elif change == "quoted_choice":
-        receipt["user_quote"] = 'La fonte dice: "Vega S.r.l. partecipa come società di ingegneria".'
-    elif change == "wrong_scope":
-        data["audit"]["conditions"]["company"]["applies_to"] = ["p3.cb0"]
-    elif change == "wrong_form":
-        cond["form_evidence"]["quote"] = "Responsabile per qualsiasi società"
-    elif change == "binding_rejected":
-        data["audit"]["bindings"]["person"]["validation"] = "REJECTED"
-    elif change == "fact_rejected":
-        data["audit"]["facts"]["name"]["validation"] = "REJECTED"
-    elif change == "direct_denial":
-        data["dialogue"]["answers"]["condition:technical"].update(
-            action="CONDITION_FALSE", applies=False
-        )
-    elif change == "role_conflict":
-        sources.append(
-            {
-                **sources[1],
-                "chunk_id": -3,
-                "content": "Nora Serra: non è Responsabile Tecnico di Vega S.r.l.",
-            }
-        )
-    else:
-        old = sources[1]["content"]
-        changed = {
-            "other_company": old.replace("Vega S.r.l.", "Altra S.r.l."),
-            "other_person": old.replace("Nora Serra", "Ada Mori"),
-            "other_role": old.replace("Responsabile Tecnico", "Socio"),
-            "negative_role": old.replace(":** ", ":** non è ", 1),
-            "hypothetical": old.replace(":** ", ":** forse ", 1),
-            "role_missing": "Nora Serra: C.F. SRRNRO85A41F205D.",
-            "general_source": old,
-        }[change]
-        sources[1]["content"] = changed
-        if change == "general_source":
-            sources[1]["category"] = "general"
-    assert reconciled(data, layout, sources)["conditions"]["technical"]["result"] == "unknown"
-
-
-def test_checkbox_receipt_maps_one_positive_and_keeps_cardinality_unknown():
-    data, layout, sources = case()
-    result = reconciled(data, layout, sources)
-    choice = result["receipt_choice_values"]["p3.cb0"]
-    assert choice["value"] is True and choice["provenance"] == "USER"
-    assert choice["receipt_key"] == "condition:company"
-    group = result["choice_groups"][choice["choice_group_id"]]
-    assert group["validation"] == "GROUNDED_GROUP" and group["selection"] == "unknown"
-    assert set(group["options"]) == {"p1.cb0", "p3.cb0", "p8.cb0"}
-    assert set(result["receipt_choice_values"]) == {"p3.cb0"}
+    data["audit"] = reconciled(data, layout, sources)
     from app.compilation_branch_evidence import effective_user_values
     from app.compilation_choices import materialize_choices
 
-    data["audit"] = result
-    assert effective_user_values(data)["p3.cb0"] == choice
-    assert materialize_choices(data, [], ["p3.cb0"]) == ({"p3.cb0": True}, [])
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        "absent",
-        "false",
-        "skip",
-        "partial_form",
-        "scope",
-        "ambiguous_control",
-        "checked_peer",
-        "cross_heading",
-    ],
-)
-def test_no_checkbox_without_exact_receipt_and_bounded_group(change):
-    data, layout, sources = case()
-    parent = data["audit"]["conditions"]["company"]
-    if change == "absent":
-        data["dialogue"]["answers"] = {}
-    elif change == "false":
-        data["dialogue"]["answers"]["condition:company"].update(
-            applies=False, action="CONDITION_FALSE"
-        )
-    elif change == "skip":
-        data["dialogue"]["answers"]["condition:company"].update(action="SKIP", applies=None)
-    elif change == "partial_form":
-        parent["form_evidence"]["quote"] = "società di ingegneria"
-    elif change == "scope":
-        parent["applies_to"].remove("p3.cb0")
-    elif change == "ambiguous_control":
-        data["catalog"]["candidates"]["p3.cb1"] = copy.deepcopy(
-            data["catalog"]["candidates"]["p3.cb0"]
-        )
-    elif change == "checked_peer":
-        data["catalog"]["candidates"]["p1.cb0"]["initial_checked"] = True
-    elif change == "cross_heading":
-        for b in data["catalog"]["blocks"]:
-            for p in b["paragraphs"]:
-                if p["id"] == "paragraph:2":
-                    p["text"] = "DICHIARAZIONI"
-                    p.pop("text_with_fields", None)
-        data["catalog"]["candidates"].pop("p2.s0")
-    assert not reconciled(data, layout, sources).get("receipt_choice_values")
+    assert "receipt_choice_values" not in data["audit"]
+    assert effective_user_values(data) == data["dialogue"]["user_values"]
+    with pytest.raises((ValueError, KeyError)):
+        materialize_choices(data, [], ["p3.cb0"])
 
 
 def test_stale_or_tampered_derived_checkbox_cannot_pass_export():
@@ -404,13 +254,3 @@ def test_stale_or_tampered_derived_checkbox_cannot_pass_export():
     assert "p3.cb0" not in effective_user_values(data)
     with pytest.raises((ValueError, KeyError)):
         materialize_choices(data, [], ["p3.cb0"])
-
-
-@pytest.mark.parametrize('message', [
-    'Lascia il campo vuoto.',
-    'Lascialo vuoto, non fornisco una conferma aggiuntiva sul ruolo tecnico.',
-])
-def test_explicit_request_for_blank_is_not_a_deferral_of_confirmation_only(message):
-    data, layout, sources = case()
-    data['dialogue']['answers']['condition:technical']['user_quote'] = message
-    assert reconciled(data, layout, sources)['conditions']['technical']['result'] == 'unknown'

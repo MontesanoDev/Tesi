@@ -1503,7 +1503,7 @@ def _recover_slot_destination(candidate_id, candidate, form, paragraphs, marked,
 
 
 def _validate_sparse_proposal(payload, layout, catalog, source_map, *, budget_scale=1,
-                              typed_siblings=False):
+                              typed_siblings=False, clause_subjects=False):
     """Keep the canonical inventory in the backend and quarantine each proposal.
 
     Invalid JSON/envelopes/budgets remain global errors. Local assignment,
@@ -1748,7 +1748,8 @@ def _validate_sparse_proposal(payload, layout, catalog, source_map, *, budget_sc
                         if field["validation"] != "REJECTED":
                             field.update(validation="REVIEW_REQUIRED", value=None, fact_id=None)
                 if coverage_enabled:
-                    target = check_source_target(key, catalog, fact)
+                    target = check_source_target(key, catalog, fact,
+                                                 clause_subjects=clause_subjects)
                     if target["result"] == "rejected":
                         field["source_target_check"] = target
                         field["validation_errors"].extend(target["validation_errors"])
@@ -1831,7 +1832,7 @@ def _validate_sparse_proposal(payload, layout, catalog, source_map, *, budget_sc
 
 
 def validate_global_proposal(raw, layout, project_id, sources, *, expected_version=None,
-                             budget_scale=1, typed_siblings=False):
+                             budget_scale=1, typed_siblings=False, clause_subjects=False):
     """Check structure/literal grounding only; return audit, no writable values.
 
     Never synthesizes the V1 independent semantic verdict. A wrong property
@@ -1858,7 +1859,8 @@ def validate_global_proposal(raw, layout, project_id, sources, *, expected_versi
             and payload["version"] in {5, 6, 7, 8, 9, 10, 11, 12}):
         result = _validate_sparse_proposal(payload, layout, catalog, source_map,
                                            budget_scale=budget_scale,
-                                           typed_siblings=typed_siblings)
+                                           typed_siblings=typed_siblings,
+                                           clause_subjects=clause_subjects)
         if payload["version"] == 12:
             from app.compilation_form_applicability import evaluate
 

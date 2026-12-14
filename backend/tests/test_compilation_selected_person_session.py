@@ -63,15 +63,16 @@ async def test_signatory_reply_source_reuse_review_export_and_fresh_source_guard
     before = raw_path.read_bytes()
     s, errors = dialogue.apply_replies("alpha", s["id"], s["version"], [
         ClarificationReply(slot=1, action="VALUE", value=NAME, user_quote=NAME)], NAME)
-    assert not errors and s["global_compilation"]["proposal_count"] == 9
+    # ADR-21: the role is not read from one SOURCE line format (one proposal less).
+    assert not errors and s["global_compilation"]["proposal_count"] == 8
     effective_report = (await api.get(f"{BASE}/{s['id']}/global-report")).json()
-    assert effective_report["source_reuse_count"] == 8
+    assert effective_report["source_reuse_count"] == 7
     original_audit = json.loads(raw_path.with_name("audit.json").read_text())
     assert original_audit.get("source_reuse_count") is None
     assert len(s["global_compilation"]["dialogue"]["user_values"]) == 1
     s = await resolve(api, s)
     ids, conditions, users = dialogue.export_selection(s)
-    assert len(ids) == 9 and users == ["p0.s0"] and not conditions
+    assert len(ids) == 8 and users == ["p0.s0"] and not conditions
     request = {"version": s["version"], "candidate_ids": ids, "user_candidate_ids": users,
                "confirmed_condition_ids": conditions, "allow_unresolved": True,
                "user_quote": "Genera la bozza parziale"}
@@ -79,8 +80,8 @@ async def test_signatory_reply_source_reuse_review_export_and_fresh_source_guard
     assert generated.status_code == 200, generated.text
     run = generated.json()["last_generation"]
     report = (await api.get(run["downloads"]["report"])).json()
-    assert report["written_field_count"] == 10 and report["resolved"] == 0
-    assert len([f for f in report["fields"] if f["provenance"] == "SOURCE"]) == 9
+    assert report["written_field_count"] == 9 and report["resolved"] == 0
+    assert len([f for f in report["fields"] if f["provenance"] == "SOURCE"]) == 8
     assert len([f for f in report["fields"] if f["provenance"] == "USER"]) == 1
     assert report["checkbox_values"] == {} and not report["ready_for_submission"]
     draft = Document(BytesIO((await api.get(run["downloads"]["docx"])).content))

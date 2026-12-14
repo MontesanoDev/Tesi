@@ -13,13 +13,17 @@ MAPI_COMPILATION_PROFILE=sezioni-2026-10-24 recreates the canonical profile in f
 FORM option/instruction scope was adopted (25 October 2026), also only as an emergency switch;
 sezioni-2026-10-25 the one before the structural stabilization of 30 October 2026, and
 sezioni-2026-10-30 the one before the omission and SOURCE-hold revisions of the same day.
+sezioni-2026-11-05 has the flags of the profile measured on 11 December 2026 (series v4),
+before the generic decisions of 14 December 2026 (ADR-17..ADR-21). It keeps the flags, not the
+code: the benchmark-specific rules removed by ADR-21 are gone for every profile, so the measured
+engine is reproduced only from the tag v4-misurato.
 """
 
 from __future__ import annotations
 
 import os
 
-PROFILE_NAME = "sezioni-2026-11-05"
+PROFILE_NAME = "sezioni-2026-12-14"
 SECTIONS = {
     "backend_revision": 13,
     "option_authorization_revision": 1,   # V14: assent to printed option clauses.
@@ -48,6 +52,7 @@ SECTIONS = {
     "checkbox_policy_revision": 1,        # Branch choice asked; no box exported unconfirmed.
     "dialogue_state_revision": 1,         # Nothing of a message lost; label conditions merged.
     "export_completeness_revision": 1,    # Data above the capacity options depend on none of them.
+    "generic_revision": 1,                # Request choices, place/date, clause subject (ADR-17+).
 }
 # Earlier canonical profiles, recreated only by the server-side emergency switch.
 NEW_2026_10_30 = {"segment_recovery_revision", "form_clause_revision",
@@ -58,22 +63,32 @@ NEW_USER_EXTRACTION = {"user_extraction_revision", "conversation_revision"}
 NEW_2026_11_05 = {"subject_check_revision", "identifier_type_revision", "role_proof_revision",
                   "conversation_turn_revision", "checkbox_policy_revision",
                   "dialogue_state_revision", "export_completeness_revision"}
+NEW_2026_12_14 = {"generic_revision"}
 PREVIOUS = {
     "sezioni-2026-10-24": {k: v for k, v in SECTIONS.items() if k not in {
         "form_option_scope_revision", "text_checkbox_revision", *NEW_2026_10_30,
-        *NEW_2026_10_30_R2, *NEW_USER_EXTRACTION, *NEW_2026_11_05}},
+        *NEW_2026_10_30_R2, *NEW_USER_EXTRACTION, *NEW_2026_11_05, *NEW_2026_12_14}},
     "sezioni-2026-10-25": {k: v for k, v in SECTIONS.items()
                            if k not in NEW_2026_10_30 | NEW_2026_10_30_R2 | NEW_USER_EXTRACTION
-                           | NEW_2026_11_05},
+                           | NEW_2026_11_05 | NEW_2026_12_14},
     "sezioni-2026-10-30": {k: v for k, v in SECTIONS.items()
-                           if k not in NEW_2026_10_30_R2 | NEW_USER_EXTRACTION | NEW_2026_11_05},
-    "sezioni-2026-10-30-r2": {k: v for k, v in SECTIONS.items() if k not in NEW_2026_11_05}}
+                           if k not in NEW_2026_10_30_R2 | NEW_USER_EXTRACTION | NEW_2026_11_05
+                           | NEW_2026_12_14},
+    "sezioni-2026-10-30-r2": {k: v for k, v in SECTIONS.items()
+                              if k not in NEW_2026_11_05 | NEW_2026_12_14},
+    "sezioni-2026-11-05": {k: v for k, v in SECTIONS.items() if k not in NEW_2026_12_14}}
+
+
+def generic(data):
+    """ADR-17..ADR-19: rules stated without any benchmark form, request or source format."""
+    return (data or {}).get("generic_revision") == 1
 
 
 def new_session_flags():
     profile = os.environ.get("MAPI_COMPILATION_PROFILE")
     if profile == "checkbox-testuali-2026-10-26":
-        return {**{k: v for k, v in SECTIONS.items() if k not in NEW_USER_EXTRACTION},
+        return {**{k: v for k, v in SECTIONS.items()
+                   if k not in NEW_USER_EXTRACTION | NEW_2026_12_14},
                 "compilation_profile": profile, "text_checkbox_revision": 1}
     if profile == "storico":
         return historical_flags()

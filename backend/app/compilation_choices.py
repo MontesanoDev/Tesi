@@ -310,11 +310,7 @@ def unconfirmed_initial_boxes(data, values):
 
 def materialize_choices(data, source_ids, user_ids):
     """Validate the final subset, including USER overrides and initial checked peers."""
-    from app.compilation_branch_evidence import (
-        capacity_choice_valid,
-        effective_user_values,
-        receipt_choice_value,
-    )
+    from app.compilation_branch_evidence import capacity_choice_valid, effective_user_values
 
     fields = {f["candidate_id"]: f for f in data["audit"]["fields"]}
     users = effective_user_values(data)
@@ -333,14 +329,10 @@ def materialize_choices(data, source_ids, user_ids):
         if group["validation"] != "GROUNDED_GROUP":
             raise ValueError("Gruppo di scelta non validato")
         if group["selection"] == "unknown":
-            # Cardinality is still unknown. Only an exact positive condition receipt or
-            # the explicit USER choice of the region can mark one control; never clear
-            # or infer peers.
-            capacity = group.get("origin") == "FORM_capacity_choice"
-            if (capacity and len(selected) != 1) or any(
-                    cid not in user_ids or value is not True
-                    or not (capacity_choice_valid(data, cid) if capacity
-                            else receipt_choice_value(data, cid) == users[cid])
+            # Cardinality is still unknown. Only the explicit USER choice of the FORM region
+            # can mark one control; never clear or infer peers.
+            if group.get("origin") != "FORM_capacity_choice" or len(selected) != 1 or any(
+                    cid not in user_ids or value is not True or not capacity_choice_valid(data, cid)
                     for cid, value in selected.items()):
                 raise ValueError("Cardinalità ignota senza ricevuta positiva verificata")
             values.update(selected)

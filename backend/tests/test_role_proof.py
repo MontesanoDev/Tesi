@@ -124,14 +124,14 @@ HEADING = "### Ing. Elisa Romano - direttore tecnico"
 
 def role_section(number="8421", cf=""):
     return (f"{HEADING}\n\n- Nominativo completo: Ing. {NAME}.\n"
-            "- Ordine professionale simulato: Ordine degli Ingegneri di Bari.\n"
-            f"- Numero di iscrizione professionale simulato: {number}.\n{cf}")
+            "- Ordine professionale: Ordine degli Ingegneri di Bari.\n"
+            f"- Numero di iscrizione professionale: {number}.\n{cf}")
 
 
 ROW = (f"| {NAME} | 40% | Ingegnere | Ordine degli Ingegneri di Bari | A | Bari (BA) | "
        "18/05/2015 | 8421 | RMNLSI85C47A662Y |")
 TABLE = ("## Soci\n\n| Persona | Quota | Qualifica professionale | Albo | Sezione | Provincia | "
-         "Iscrizione dal | N. iscrizione | Codice fiscale dimostrativo |\n"
+         "Iscrizione dal | N. iscrizione | Codice fiscale |\n"
          "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n" + ROW + "\n")
 LINE = (f"- **{NAME}:** direttore tecnico di Aurora S.r.l.; ingegnere, Ordine degli Ingegneri di "
         "Bari, sezione A, iscritta dal 18 maggio 2015 con numero 8421.")
@@ -233,7 +233,7 @@ def own_and_line(line=LINE):
         {"chunk_id": -3, "quote": HEADING}, {"chunk_id": -17, "quote": line}]}
     fact = {"property": "numero_iscrizione_albo", "subject": NAME, "value": "8421",
             "source_evidence": [
-                {"chunk_id": -3, "quote": "- Numero di iscrizione professionale simulato: 8421."},
+                {"chunk_id": -3, "quote": "- Numero di iscrizione professionale: 8421."},
                 {"chunk_id": -17, "quote": line}]}
     return own_record_support(binding, fact, source_map)
 

@@ -55,17 +55,8 @@ def groups(data):
     if not enabled(data):
         return []
     from app.compilation_signatory_form import signatory_groups
-    from app.compilation_source_reuse import _form_groups
 
     result = signatory_groups(data["catalog"])
-    # The complete inline grammar also handles "residente\nin" across paragraphs.
-    for ids, paragraphs, _ in _form_groups(data["catalog"]):
-        result = [g for g in result if g["name_id"] != ids[0]]
-        props = ["name", "birth", "birth_province", "date", "residence",
-                 "residence_province", "address", "cf"]
-        result.append({"name_id": ids[0], "targets": dict(zip(ids, props)),
-                       "target_proofs": {cid: [p for p in paragraphs if
-                           f"[[{cid}]]" in p.get("text_with_fields", "")] for cid in ids[:8]}})
     known = {g["name_id"] for g in result}
     return result + [g for g in personal_groups(data["catalog"]) if g["name_id"] not in known]
 

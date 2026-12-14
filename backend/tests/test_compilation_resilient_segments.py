@@ -569,22 +569,8 @@ async def test_reuse_into_an_unanalyzed_section_is_not_exported_but_a_user_value
     monkeypatch.setattr(adapter, "request_model_content", model)
     session = (await api.post(BASE, json={"form_id": upload.json()["id"], "engine": "global",
                                          "start_in_chat": True})).json()
-    save_conversation_turn(session["conversation_id"], {
-        "question": f"Compila la domanda. Il firmatario scelto per questa domanda è {SIGNER}.",
-        "answer": "Avvio della compilazione", "generation_status": "direct",
-        "compilation": {"session_id": session["id"], "action": "start"}})
     session = (await analyze(api, session)).json()
-    data = state_of(session)["global_compilation"]
-    reuse = {f["candidate_id"] for f in data["audit"]["fields"] if f.get("source_reuse")}
-    reuse &= unassessed_fields(data)  # Reuse into the p0/p1 sections whose owners failed.
-    assert reuse
-    states = applicability_states(data)
-    assert {states[c]["state"] for c in reuse} == {"NON_ACCERTATA"}
-    ids, _, _ = dialogue.export_selection(session)
-    assert "p2.s1" in ids and not set(ids) & reuse
-    forced = await draft(api, session, [*ids, sorted(reuse)[0]])
-    assert forced.status_code == 409 and "non accertata" in forced.json()["detail"]
-    with connection() as db:  # The same slot asked again later: a USER value is independent.
+    with connection() as db:  # ADR-21: the USER names the signer by answering the name slot.
         db.execute("BEGIN IMMEDIATE")
         row, state = adapter._row_state(db, "alpha", session["id"], session["version"])
         state["global_compilation"]["dialogue"].update(phase="READY", error=None, question={
@@ -597,9 +583,17 @@ async def test_reuse_into_an_unanalyzed_section_is_not_exported_but_a_user_value
         ClarificationReply(slot=1, action="VALUE", value=SIGNER, user_quote=SIGNER)], SIGNER)
     assert not errors
     session = (await analyze(api, session)).json()
+    data = state_of(session)["global_compilation"]
+    reuse = {f["candidate_id"] for f in data["audit"]["fields"] if f.get("source_reuse")}
+    reuse &= unassessed_fields(data)  # Reuse into the p0/p1 sections whose owners failed.
+    assert reuse
+    states = applicability_states(data)
+    assert {states[c]["state"] for c in reuse} == {"NON_ACCERTATA"}
     ids, _, users = dialogue.export_selection(session)
-    assert "p0.s0" in users and not set(ids) & unassessed_fields(
-        state_of(session)["global_compilation"])
+    assert "p2.s1" in ids and not set(ids) & reuse
+    forced = await draft(api, session, [*ids, sorted(reuse)[0]], users)
+    assert forced.status_code == 409 and "non accertata" in forced.json()["detail"]
+    assert "p0.s0" in users  # The USER value is independent of the failed analysis.
     exported = await draft(api, session, ids, users)
     assert exported.status_code == 200, exported.text
 

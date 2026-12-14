@@ -193,11 +193,11 @@ def test_no_question_without_an_applicable_accepted_branch(change):
     assert not after['audit'].get('choice_groups') and slot_of(after) is None
 
 
-def test_no_duplicate_when_the_receipt_link_or_a_model_group_owns_the_region():
-    data, layout = base.case()  # Scope with the checkbox: the existing receipt link marks it.
+def test_a_receipt_with_the_checkbox_in_scope_asks_the_choice_and_a_model_group_owns_it():
+    data, layout = base.case()  # Scope with the checkbox: no receipt link marks it (ADR-21).
     derived = base.derive(data, layout)
-    assert list(derived['audit']['choice_groups']) == ['form_receipt_' + CID]
-    assert slot_of(derived) is None
+    assert list(derived['audit']['choice_groups']) == ['form_capacity_0']
+    assert slot_of(derived)['key'] == KEY
     data, layout = capacity_case()
     model = deepcopy(data['audit']['choice_groups'][KEY.removeprefix('choice:')])
     model.update(origin='MODEL', selection='single', min_selected=1)

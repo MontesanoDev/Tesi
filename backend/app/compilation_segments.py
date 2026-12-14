@@ -528,11 +528,11 @@ def signatory_destinations(catalog):
     signatory derivation filled them after the name).
     """
     from app.compilation_signatory_form import signatory_groups
-    from app.compilation_source_reuse import _form_groups
 
-    ids = {cid for found, _, _ in _form_groups(catalog) for cid in found}
-    for group in signatory_groups(catalog):
-        ids |= {v for v in group.values() if isinstance(v, str) and v in catalog["candidates"]}
+    ids = set()
+    for group in signatory_groups(catalog):  # ADR-21: the generic detector's whole block.
+        ids |= {v for v in [*group["targets"], group.get("name_id"), group.get("operator_id")]
+                if isinstance(v, str) and v in catalog["candidates"]}
     return ids
 
 

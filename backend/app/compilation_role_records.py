@@ -208,7 +208,7 @@ _COLUMNS = {
     "provincia": {"provincia"},
     "iscrizionedal": {"iscrizionedal"},
     "numeroiscrizione": {"niscrizione", "numeroiscrizione"},
-    "codicefiscale": {"codicefiscale", "codicefiscaledimostrativo"},
+    "codicefiscale": {"codicefiscale"},  # ADR-21: no column qualifier of one SOURCE format.
 }
 
 
@@ -306,15 +306,16 @@ def _identity(record):
         return keys
     text = record["record"]
     patterns = {
-        "cf": r"codice fiscale(?: personale)?(?: dimostrativo)?",
-        "order": r"(?:ordine professionale(?: simulato)?|albo)",
-        "number": r"(?:numero(?: di)? iscrizione(?: professionale)?(?: simulato)?|n\. iscrizione)",
+        # ADR-21: no qualifier of one SOURCE format («dimostrativo», «simulato») in the labels.
+        "cf": r"codice fiscale(?: personale)?",
+        "order": r"(?:ordine professionale|albo)",
+        "number": r"(?:numero(?: di)? iscrizione(?: professionale)?|n\. iscrizione)",
     }
     patterns = {key: r"^\s*-?\s*" + label + r"\s*:\s*(.+?)\.?\s*$"
                 for key, label in patterns.items()}
     if record["format"] == "named_person_line":
         patterns = {
-            "cf": r"\bcodice fiscale(?: personale)?(?: dimostrativo)?\s*:?\s*([a-z0-9]{16})\b",
+            "cf": r"\bcodice fiscale(?: personale)?\s*:?\s*([a-z0-9]{16})\b",
             "order": r"\b(ordine (?:degli|dei|delle|di)\s+[^,;.\n]+)",
             "number": r"\b(?:numero|n\.)\s+(\d[a-z0-9/-]*)\b",
         }
@@ -332,9 +333,7 @@ def _record_certain(record):
     # labelled missing-value line, never a negated/revoked role or cropped prose.
     text = re.sub(r"(?mi)^\s*-\s*(?!ruolo\b|carica\b|incarico\b)[^:\n]+:\s*"
                   r"non (?:disponibil[ei]|documentat[oi])\.?\s*$", "", record["record"])
-    # An explicit role-versus-designation limitation is not a denial of that
-    # role. Remove only this operator: any other negation/revocation still vetoes.
-    text = re.sub(r"(?mi)^(Il ruolo [^\n;.]*?)\bnon equivale a\b", r"\1è distinto da", text)
+    # ADR-21: a negation is never rewritten into an assertion for one SOURCE wording.
     return not _uncertain(text)
 
 

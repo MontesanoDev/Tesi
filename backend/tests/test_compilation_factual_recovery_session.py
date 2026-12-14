@@ -63,9 +63,11 @@ async def prepare(api, monkeypatch, layout, sources, payload, *, revision=13, ch
 @pytest.mark.anyio
 @pytest.mark.parametrize("table", [False, True])
 @pytest.mark.parametrize("selection", ["scoped", "role_only", "generic", "two_names"])
-async def test_missing_model_name_only_closed_user_choice_reaches_export_and_reopen(
+async def test_a_request_sentence_never_exports_the_signatory_name_from_source(
     api, provider, monkeypatch, table, selection,
 ):
+    """ADR-21: the name is a USER answer (dialogue or guarded registry), never a SOURCE value
+    selected by a sentence of the request; the session stays stable on reopen."""
     _, layout, sources = inline_case(table=table)
     sources[0]["content"] = PROFILE
     texts = {"scoped": f"Il firmatario scelto per questa domanda è {NAME}.",
@@ -79,23 +81,7 @@ async def test_missing_model_name_only_closed_user_choice_reaches_export_and_reo
     reopened = (await api.get(f"{BASE}/{session['id']}")).json()
     assert reopened == session
     ids, conditions, users = export_selection(reopened)
-    assert len(ids) == (1 if selection == "scoped" else 0)
-    assert not conditions and not users and len(calls) == 1
-    if ids:
-        response = await api.post(f"{BASE}/{session['id']}/global-draft", json={
-            "version": session["version"], "candidate_ids": ids, "allow_unresolved": True,
-            "user_quote": "Genera la bozza parziale"})
-        assert response.status_code == 200, response.text
-        downloads = response.json()["last_generation"]["downloads"]
-        report = (await api.get(downloads["report"])).json()
-        assert report["written_field_count"] == 1
-        assert report["fields"][0]["provenance"] == "SOURCE"
-        assert report["fields"][0]["written_value"] == NAME
-        output = Document(BytesIO((await api.get(downloads["docx"])).content))
-        assert NAME in output.element.xml
-        if table:
-            assert output.tables[0].cell(0, 1).text == ""
-    assert len(calls) == 1
+    assert not ids and not conditions and not users and len(calls) == 1
 
 
 @pytest.mark.anyio

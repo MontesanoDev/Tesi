@@ -19,7 +19,7 @@ from app.db import connection
 from app.repository import save_conversation_turn
 
 __all__ = ["api", "provider"]
-START = f"Compila la domanda. Il firmatario scelto per questa domanda è {NAME}."
+START = "Compila la domanda."  # ADR-21: no request sentence selects the signer.
 
 
 @pytest.fixture
@@ -98,16 +98,18 @@ async def export(api, s):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("derivation", [False, True])
-async def test_deferral_of_a_start_selection_keeps_audit_and_export_coherent(
+async def test_deferral_of_a_recorded_name_keeps_audit_and_export_coherent(
     api, provider, monkeypatch, derivation,
 ):
-    """minervino-1: a SKIP on the signer slot after a start-message selection."""
+    """minervino-1: a SKIP on the signer slot after the name was recorded."""
     s = await signer_session(api, monkeypatch, derivation=derivation)
-    _, state, fresh = stored(s)
-    assert reuse_ids(state["global_compilation"]["audit"]) == reuse_ids(fresh) != []
     slot = s["chat"]["question"]["slots"][0]
     assert slot["field_ids"] == ["p0.s0"]
-    s, errors = reply(s, "SKIP", f"Il firmatario scelto per questa domanda è {NAME}.")
+    s, errors = reply(s, "VALUE", NAME, value=NAME)
+    assert not errors
+    _, state, fresh = stored(s)
+    assert reuse_ids(state["global_compilation"]["audit"]) == reuse_ids(fresh) != []
+    s, errors = reply(reask(s, slot), "SKIP", "Per ora lascia vuoto il firmatario.")
     assert not errors
     _, state, fresh = stored(s)
     assert reuse_ids(fresh) == []  # A deferral never keeps or authorizes the reuse.
@@ -148,6 +150,8 @@ async def test_reply_recorded_on_a_different_slot_leaves_the_selection_unchanged
     api, provider, monkeypatch,
 ):
     s = await signer_session(api, monkeypatch, derivation=True)
+    s, errors = reply(s, "VALUE", NAME, value=NAME)
+    assert not errors
     _, before, _ = stored(s)
     other = {"slot": 1, "key": "field:p1.s3", "kind": "value", "field_ids": ["p1.s3"],
              "label": "C.F.", "condition": "", "context": "C.F.", "alternatives": [],
@@ -157,7 +161,9 @@ async def test_reply_recorded_on_a_different_slot_leaves_the_selection_unchanged
     _, state, fresh = stored(s)
     assert state["global_compilation"]["audit"] == fresh
     assert reuse_ids(fresh) == reuse_ids(before["global_compilation"]["audit"]) != []
-    assert "field:p0.s0" not in state["global_compilation"]["dialogue"]["answers"]
+    answers = state["global_compilation"]["dialogue"]["answers"]
+    assert answers["field:p0.s0"] == before["global_compilation"]["dialogue"]["answers"][
+        "field:p0.s0"]
     response, _ = await export(api, s)
     assert response.status_code == 200, response.text
 

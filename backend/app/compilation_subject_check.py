@@ -322,6 +322,7 @@ def apply(data, audit, source_map):
 def destination_subject(data, cid):
     """Whose destination is this, from verified facts or USER values; None when not written."""
     from app.compilation_attribution import check_source_target
+    from app.compilation_profile import generic
 
     audit = data.get("audit") or {}
     facts = audit.get("facts") or {}
@@ -340,7 +341,8 @@ def destination_subject(data, cid):
     entity = None
     if cid in candidates:
         try:
-            entity = check_source_target(cid, catalog, {"entity": None}).get("expected_entity")
+            entity = check_source_target(cid, catalog, {"entity": None},
+                                         clause_subjects=generic(data)).get("expected_entity")
         except (KeyError, ValueError):
             entity = None
     entity = entity or (names[0][1] if names else None)

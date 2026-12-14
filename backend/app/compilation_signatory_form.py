@@ -112,7 +112,8 @@ def signatory_groups(catalog):
             continue
         offset = 0
         for match in matches:
-            prefix = (pending if offset == 0 else "") + text[offset:match.start()]
+            # A label split over two paragraphs («residente» / «in ___») keeps its word break.
+            prefix = (pending + " " if offset == 0 and pending else "") + text[offset:match.start()]
             pending = ""
             cid = match[1]
             candidate = catalog["candidates"].get(cid, {})

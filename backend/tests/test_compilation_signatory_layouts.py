@@ -1,4 +1,8 @@
-"""Same selected person, different FORM layouts; no provider or company inference."""
+"""Same selected person, different FORM layouts; no provider or company inference.
+
+The person is selected by the guarded USER receipt of the FORM-owned name question, never by
+a sentence of the request (ADR-21): see designate() in test_compilation_selected_person.
+"""
 
 import copy
 import json
@@ -7,15 +11,16 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from test_compilation_selected_person import NAME, PROFILE
+from test_compilation_selected_person import PROFILE, designate
 
 from app.compilation_global import build_global_input, validate_global_proposal
 from app.compilation_global_sessions import initial_state
+from app.compilation_signatory_form import signatory_groups
 from app.compilation_source_reuse import reuse_selected_person
 from app.docx_templates import inspect_docx
 
 
-def prepare(doc):
+def prepare(doc, select=True):
     stream = BytesIO()
     doc.save(stream)
     layout = inspect_docx(stream.getvalue(), require_candidates=False)
@@ -28,8 +33,10 @@ def prepare(doc):
     data.update(catalog=build_global_input(layout, "alpha", sources)["form"],
         audit=validate_global_proposal(json.dumps(raw), layout, "alpha", sources),
         user_context=[{"kind": "recorded_request", "provenance": "USER", "turn_id": 18,
-            "user_quote": "Per questa domanda il firmatario scelto è Ada Neri."}],
+            "user_quote": "Preparate la domanda."}],
         dialogue={"answers": {}, "user_values": {}})
+    if select and signatory_groups(data["catalog"]):
+        designate(data)
     return data, layout, sources
 
 
@@ -47,11 +54,12 @@ def inline():
     return doc
 
 
-def test_eight_personal_fields_recovered_from_partial_inline_grammar():
+def test_seven_personal_fields_recovered_from_partial_inline_grammar():
     data = prepare(inline())
     p = proposals(data)
+    # The name is the USER value of the receipt, never a SOURCE proposal.
     assert {cid: f["proposed_value"] for cid, f in p.items()} == {
-        "p0.s0": NAME, "p0.s1": "Torino (TO)", "p0.s2": "12 gennaio 1985",
+        "p0.s1": "Torino (TO)", "p0.s2": "12 gennaio 1985",
         "p0.s3": "NREADA85A52L219R", "p0.s4": "Milano", "p0.s5": "MI",
         "p0.s6": "Roma", "p0.s7": "24"}
     assert all(f["source_reuse"]["identity_evidence"] for f in p.values())
@@ -73,8 +81,7 @@ def table_document(*, separate=False):
 @pytest.mark.parametrize("separate", [False, True])
 def test_signatory_properties_can_span_label_value_rows_and_adjacent_tables(separate):
     p = proposals(prepare(table_document(separate=separate)))
-    assert len(p) == 2
-    assert {f["proposed_value"] for f in p.values()} == {NAME, "NREADA85A52L219R"}
+    assert {f["proposed_value"] for f in p.values()} == {"NREADA85A52L219R"}
     # Compound cells are recognised, but no concatenated or half value is cited
     # as if it were literally present in a single SOURCE assertion.
 
@@ -87,33 +94,33 @@ def test_properties_on_continuation_paragraphs_belong_only_to_the_anchored_signa
     doc.add_paragraph("Direttore tecnico")
     doc.add_paragraph("Codice fiscale ________")
     p = proposals(prepare(doc))
-    assert set(p) == {"p0.s0", "p1.s0", "p1.s1", "p2.s0"}
+    assert set(p) == {"p1.s0", "p1.s1", "p2.s0"}
 
 
 @pytest.mark.parametrize("quote", ["Il rappresentante legale è Ada Neri.",
-    "Forse il firmatario scelto è Ada Neri.", "Per un'altra gara il firmatario scelto è Ada Neri.",
-    "Il firmatario scelto è Ada Neri oppure Bea Mori.",
-    "Non confermo. Il firmatario scelto è Ada Neri?", "Il firmatario scelto è Ada."])
-def test_unrelated_uncertain_or_partial_user_context_is_not_a_selection(quote):
-    data = prepare(inline())
+    "Per questa domanda il firmatario scelto è Ada Neri.", "Firmerà Ada Neri."])
+def test_a_request_sentence_alone_is_never_a_selection(quote):
+    data = prepare(inline(), select=False)
     data[0]["user_context"][0]["user_quote"] = quote
     assert not proposals(data)
 
 
-@pytest.mark.parametrize("change", ["assistant", "foreign_kind", "no_turn", "conflict",
-                                    "homonym", "general_source", "company_only", "missing_cf"])
+@pytest.mark.parametrize("change", ["model_receipt", "condition_receipt", "quote_without_name",
+                                    "conflict", "homonym", "general_source", "company_only",
+                                    "missing_cf"])
 def test_identity_and_provenance_remain_strict(change):
     data = prepare(inline())
-    ctx = data[0]["user_context"]
-    if change == "assistant":
-        ctx[0]["provenance"] = "MODEL"
-    elif change == "foreign_kind":
-        ctx[0]["kind"] = "unrelated_history"
-    elif change == "no_turn":
-        ctx[0].pop("turn_id")
+    answer = data[0]["dialogue"]["answers"]["field:p0.s0"]
+    user = data[0]["dialogue"]["user_values"]["p0.s0"]
+    if change == "model_receipt":
+        answer["provenance"] = "MODEL"
+    elif change == "condition_receipt":
+        answer["action"] = "CONDITION_TRUE"
+    elif change == "quote_without_name":
+        for item in (answer, user):
+            item["user_quote"] = "Firma il legale rappresentante."
     elif change == "conflict":
-        ctx.append({**ctx[0], "turn_id": 19,
-                    "user_quote": "Per questa domanda il firmatario scelto è Bea Mori."})
+        user["value"] = "Bea Mori"
     elif change == "homonym":
         data[2].append({**data[2][0], "chunk_id": -8, "file_id": -4,
                         "content": PROFILE.replace("85A52", "86A52")})
@@ -140,7 +147,7 @@ def test_operator_transition_does_not_transfer_company_cf_or_address_to_signator
     doc = Document()
     doc.add_paragraph("Il sottoscritto ________ nato a ________ il ________ "
                       "della società ________ con codice fiscale ________ con sede in ________")
-    assert set(proposals(prepare(doc))) == {"p0.s0", "p0.s1", "p0.s2"}
+    assert set(proposals(prepare(doc))) == {"p0.s1", "p0.s2"}
 
 
 def test_no_hidden_applicability_or_state_mutation():
@@ -161,15 +168,15 @@ def test_owner_does_not_cross_an_unproved_heading_or_other_subject(boundary):
     doc.add_paragraph(boundary)
     table = doc.add_table(rows=1, cols=2)
     table.cell(0, 0).text = "Codice fiscale"
-    p = proposals(prepare(doc))
-    assert set(p) == {"p0.s0"}
+    assert not proposals(prepare(doc))
 
 
-def test_global_choice_does_not_select_one_of_two_different_signatory_blocks():
+def test_a_name_receipt_selects_only_its_own_signatory_block():
     doc = inline()
     doc.add_paragraph("Altra dichiarazione")
     doc.add_paragraph("Il sottoscritto ________ nato a ________ il ________")
-    assert not proposals(prepare(doc))
+    p = proposals(prepare(doc))
+    assert p and all(cid.startswith("p0.") for cid in p)
 
 
 @pytest.mark.parametrize("separate", [False, True])
@@ -201,12 +208,14 @@ def test_complex_table_is_a_boundary(mutation):
         table["rows"][1][0]["table_ids"] = ["nested"]
     else:
         table["rows"][1][0]["vertical_merge"] = "restart"
-    assert set(proposals((data, layout, sources))) == {"t0.r0.c1"}
+    assert not proposals((data, layout, sources))
 
 
 @pytest.mark.parametrize("slug,expected", [("trapani", 8), ("bella", 4),
-    ("catanzaro", 2), ("minervino-v12-61", 9)])
-def test_four_actual_forms_use_the_same_identity_and_source_reuse_mechanism(slug, expected):
+    ("catanzaro", 4), ("minervino-v12-61", 9)])
+def test_four_actual_forms_expose_their_signatory_block_to_the_same_generic_detector(
+        slug, expected):
+    """FORM side only: the person and SOURCE reuse need the USER receipt (ADR-21)."""
     fixtures = Path(__file__).parent / "fixtures"
     captured = json.loads((fixtures / "signatory-layouts-v1/cases.json").read_text())[slug]
     form_slug = "minervino" if slug == "minervino-v12-61" else slug
@@ -214,36 +223,12 @@ def test_four_actual_forms_use_the_same_identity_and_source_reuse_mechanism(slug
     raw = validate_global_proposal(json.dumps(captured["proposal"]), layout,
                                    captured["project_id"], captured["sources"])
     data = {**captured["state"], "audit": raw, "user_context": captured["user_context"]}
-    before = copy.deepcopy(data)
-    result = reuse_selected_person(data, layout, captured["project_id"], captured["sources"])
-    recovered = [f for f in result["fields"] if f.get("source_reuse")]
-    assert len(recovered) == expected
-    assert all(f["source_evidence"] and f["source_reuse"]["identity_evidence"]
-               and f["entity"] == "person" for f in recovered)
-    assert data == before and result["resolved"] == result["writes"] == 0
-    if slug == "trapani":
-        assert {f["candidate_id"]: f["proposed_value"] for f in recovered} == {
-            "p12.s0": "Leonardo Montemurro", "p12.s1": "Lecce (LE)",
-            "p12.s2": "14 novembre 1982", "p12.s3": "MNTLRD82S14E506X",
-            "p12.s4": "Bari", "p12.s5": "BA", "p12.s6": "Amedeo", "p12.s7": "24"}
-    elif slug == "bella":
-        assert all(f["candidate_id"] in {"p21.s0", "p21.s1", "p21.s2", "p21.s3"}
-                   for f in recovered)  # Company CF/PIVA never become personal ones.
-    elif slug == "catanzaro":
-        assert {f["candidate_id"] for f in recovered} == {"t0.r0.c1", "t0.r2.c1"}
-    data["user_context"] = []
+    [group] = signatory_groups(data["catalog"])
+    assert len(group["targets"]) == expected
     data["dialogue"] = {"answers": {}, "user_values": {}}
+    before = copy.deepcopy(data)
     without = reuse_selected_person(data, layout, captured["project_id"], captured["sources"])
-    assert not any(f.get("source_reuse") for f in without["fields"])
-
-
-@pytest.mark.parametrize("retraction", ["Non confermo questa scelta.",
-    "Non ho ancora scelto chi firma.", "Il firmatario è ancora da decidere.",
-    "Annullo la scelta del firmatario."])
-def test_initial_selection_and_retraction_are_not_silently_resolved(retraction):
-    data = prepare(inline())
-    data[0]["user_context"][0]["user_quote"] += " " + retraction
-    assert not proposals(data)
+    assert not any(f.get("source_reuse") for f in without["fields"]) and data == before
 
 
 def test_incomplete_legacy_catalog_does_not_break_review_or_create_targets():

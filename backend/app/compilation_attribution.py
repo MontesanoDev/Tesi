@@ -46,7 +46,63 @@ TABLE_PROPERTY = re.compile(
 )
 
 
-def _table_target(candidate, catalog, paragraphs):
+# ADR-19 (generic revision): the subject of a destination comes from the label beside its slot
+# and from the entity named in the same clause. The signatory's own mention types only its
+# own slot: it does not give the signatory every later datum of the row.
+SIGNATORY = re.compile(r"(?:(?:il(?:/la)?|la)\s+)?sottoscritt[oa](?:/a)?|firmatari[oa]",
+                       re.IGNORECASE)
+PERSON_PROPERTY = re.compile(
+    r"\b(?:nat[oa](?:/a)?|nascita|residen(?:te|za)|cognome|cittadinanza|abilitazione|"
+    r"qualifica\s+professionale|albo\s+professionale|ordine\s+professionale|"
+    r"ordine\s+(?:degli|dei|delle)\s+\w+)\b", re.IGNORECASE)
+COMPANY_PROPERTY = re.compile(
+    r"\b(?:sede\s+legale|ragione\s+sociale|denominazione|forma\s+giuridica|r\.?\s?e\.?\s?a\.?|"
+    r"c\.?\s?c\.?\s?i\.?\s?a\.?\s?a\.?|camera\s+di\s+commercio|registro\s+(?:delle\s+)?imprese|"
+    r"capitale\s+sociale)(?!\w)", re.IGNORECASE)
+CLAUSE_END = re.compile(r"[;\n]|[.!?](?=\s+[A-ZÀ-Ý])")
+
+
+def _property_owner(label):
+    person, company = PERSON_PROPERTY.search(label), COMPANY_PROPERTY.search(label)
+    if person and not company:
+        return "person", person.group(), True
+    if company and not person:
+        return "company", company.group(), True
+    return None
+
+
+def _label_owner(label):
+    """(entity, anchor, propagates) named by one slot label, or None for a neutral label.
+
+    The signatory's mention types only the slot printed right after it: with other words in
+    between, those words decide, and a neutral label after it has no owner (entity None).
+    """
+    mentions = [(m.end(), entity, m) for entity, pattern in
+                [("person", PERSON), ("company", COMPANY)] for m in pattern.finditer(label)]
+    if not mentions:
+        return _property_owner(label)
+    _, entity, match = max(mentions, key=lambda item: item[0])
+    if not SIGNATORY.fullmatch(match.group().strip()):
+        return entity, match.group(), True
+    rest = label[match.end():]
+    if not re.search(r"\w", rest.replace("/a", "")):
+        return "person", match.group(), False
+    return _property_owner(rest) or (None, match.group(), False)
+
+
+def clause_owner(prefix):
+    """Owner of the slot that follows `prefix` (marked text), within its own clause only."""
+    labels = re.split(r"\[\[[^]]+\]\]", CLAUSE_END.split(prefix)[-1])
+    own = _label_owner(labels[-1])
+    if own:
+        return own[:2] if own[0] else None
+    for label in reversed(labels[:-1]):
+        if owner := _label_owner(label):
+            return owner[:2] if owner[0] and owner[2] else None
+    return None
+
+
+def _table_target(candidate, catalog, paragraphs, clause_subjects=False):
     """Only fixed-label/value rows in this table; never inferred repeat headers.
 
     A new owner replaces the previous one. An empty/unknown/complex row is a
@@ -64,7 +120,7 @@ def _table_target(candidate, catalog, paragraphs):
             [row[1]["id"], *row[1]["paragraph_ids"]]):
         return None
     occupied = {c["context_id"] for c in catalog["candidates"].values()}
-    owner, evidence, path = None, None, []
+    owner, evidence, path, propagates = None, None, [], True
     for index, row in enumerate(table["rows"][:target + 1]):
         if (len(row) != 2 or any("vertical_merge" in c or c.get("table_ids") for c in row)
                 or any(p in occupied for p in row[0]["paragraph_ids"])
@@ -78,10 +134,15 @@ def _table_target(candidate, catalog, paragraphs):
                    "paragraph_ids": row[0]["paragraph_ids"], "quote": label}
         if TABLE_PERSON.fullmatch(normalized):
             owner, evidence, path = "person", current, []
+            propagates = not (clause_subjects and SIGNATORY.fullmatch(normalized))
         elif TABLE_COMPANY.fullmatch(normalized):
-            owner, evidence, path = "company", current, []
+            owner, evidence, path, propagates = "company", current, [], True
         elif not TABLE_PROPERTY.fullmatch(normalized):
             owner, evidence, path = None, None, []
+        elif clause_subjects and (own := _label_owner(normalized)):
+            owner, evidence, path, propagates = own[0], current, [], True
+        elif clause_subjects and not propagates:
+            owner, evidence, path = None, None, []  # A neutral row after the signatory's own.
         path.append(current)
     if owner is None:
         return None
@@ -90,7 +151,7 @@ def _table_target(candidate, catalog, paragraphs):
                    "subject_anchor": evidence, "label_path": path}, path[-1]["quote"]
 
 
-def check_source_target(candidate_id, catalog, fact):
+def check_source_target(candidate_id, catalog, fact, *, clause_subjects=False):
     """Veto demonstrable owner/property contradictions independently of binding.
 
 Entity compatibility does not demonstrate identity or role. Existing SOURCE
@@ -116,12 +177,17 @@ conflicting location qualifiers are compared, without extracting new values.
               [("person", PERSON), ("company", COMPANY)] for m in pattern.finditer(prefix)]
     local_prefix = re.split(r"\[\[[^]]+\]\]", prefix)[-1]
     target = None
+    if clause_subjects and prefix:
+        owners = [(0, *owner)] if (owner := clause_owner(prefix)) else []
     if owners:
         _, expected, anchor = max(owners)
         target = expected, {
             "paragraph_id": paragraph["id"], "subject_anchor": anchor,
-            "marked_prefix": prefix + marker}
-    elif table_target := _table_target(candidate, catalog, paragraphs):
+            "marked_prefix": prefix + marker,
+            **({"rule": "label_and_clause"} if clause_subjects else {})}
+    elif clause_subjects and prefix:
+        pass  # A neutral label in a clause naming no entity: the type is not determined.
+    elif table_target := _table_target(candidate, catalog, paragraphs, clause_subjects):
         expected, evidence, local_prefix = table_target
         target = expected, evidence
     if target:

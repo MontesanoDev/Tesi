@@ -314,10 +314,13 @@ def validated_audit(raw, layout, project_id, sources, data, folder, *, expected_
         if compilation_identifiers.enabled(data):  # Before validation: every gate still applies.
             raw, resolutions = compilation_identifiers.resolve(
                 raw, build_compilation_catalog(layout), sources)
+        from app.compilation_profile import generic
+
         audit = validate_global_proposal(raw, layout, project_id, sources,
                                          expected_version=expected_version,
                                          budget_scale=max(1, summary["merged_segments"]),
-                                         typed_siblings=compilation_identifiers.enabled(data))
+                                         typed_siblings=compilation_identifiers.enabled(data),
+                                         clause_subjects=generic(data))
         audit = attach_resilient_status(audit, summary)
         if resolutions:
             audit["identifier_resolution"] = resolutions
@@ -357,7 +360,7 @@ def validated_audit(raw, layout, project_id, sources, data, folder, *, expected_
 
 async def _resilient_proposal(settings, data, root, metadata, layout, project_id, sources,
                               *, revision=2, recovery=False, format_retries=False,
-                              omissions=False, typed_values=False):
+                              omissions=False, typed_values=False, clause_subjects=False):
     """Segments by dependency, validated one by one, cached by request digest (resumption).
 
     Bounded retries (MAX_RETRIES_PER_SEGMENT, MAX_RETRIES_PER_ANALYSIS) only for transport,
@@ -433,7 +436,8 @@ async def _resilient_proposal(settings, data, root, metadata, layout, project_id
 
     def audited(payload):
         return validate_global_proposal(json.dumps(payload, ensure_ascii=False), layout,
-                                        project_id, sources, expected_version=12)
+                                        project_id, sources, expected_version=12,
+                                        clause_subjects=clause_subjects)
 
     async def recover(segment, record):
         """One targeted second attempt on the destinations the validators rejected."""
@@ -736,6 +740,12 @@ async def _segmented_proposal(settings, data, root, metadata):
     return json.dumps(merged, ensure_ascii=False, separators=(",", ":")), model, usage
 
 
+def _registered_dialogue(answers, user_values):
+    """Receipts of the initial request; boxes only from a choice it registered (ADR-17)."""
+    return {"answers": dict(answers), **({"user_values": dict(user_values)} if user_values
+                                         else {})}
+
+
 def registered_audit(data, layout, project_id, sources):
     """Validated audit plus receipts, derived as refreshed_audit does after a reply."""
     from app.compilation_branch_evidence import reconcile_branches
@@ -763,10 +773,13 @@ def _complete(project_id, session_id, version, raw, audit, metadata):
                                 / state["global_compilation"]["artifact_path"],
                                 expected_version=version)
         base = {**state["global_compilation"], "audit": fresh}
-        registered = {k: a for k, a in (metadata.get("dialogue") or {}).get("answers", {}).items()
+        dialogue = metadata.get("dialogue") or {}
+        registered = {k: a for k, a in dialogue.get("answers", {}).items()
                       if a.get("origin") == "initial_request"}
         if registered:
-            base["dialogue"] = {"answers": registered}
+            base["dialogue"] = _registered_dialogue(registered, {
+                cid: v for cid, v in dialogue.get("user_values", {}).items()
+                if v.get("origin") == "initial_request"})
             fresh = registered_audit(base, sessions.read_original(row), project_id,
                                      load_document_corpus(db, project_id))
         else:
@@ -817,7 +830,8 @@ async def resolve_global(project_id, session_id, version, field_ids=None):
                 recovery=claimed["global_compilation"].get("segment_recovery_revision") == 1,
                 format_retries=claimed["global_compilation"].get("format_retry_revision") == 1,
                 omissions=claimed["global_compilation"].get("omission_recovery_revision") == 1,
-                typed_values=claimed["global_compilation"].get("identifier_type_revision") == 1)
+                typed_values=claimed["global_compilation"].get("identifier_type_revision") == 1,
+                clause_subjects=claimed["global_compilation"].get("generic_revision") == 1)
         elif claimed["global_compilation"].get("generation_revision") == 1:
             raw, model, usage = await _segmented_proposal(settings, data, root, metadata)
         else:
@@ -857,7 +871,8 @@ async def resolve_global(project_id, session_id, version, field_ids=None):
                          "omission_recovery_revision", "subject_check_revision",
                          "identifier_type_revision", "role_proof_revision",
                          "conversation_turn_revision", "checkbox_policy_revision",
-                         "dialogue_state_revision", "export_completeness_revision"):
+                         "dialogue_state_revision", "export_completeness_revision",
+                         "generic_revision"):
             if revision in claimed["global_compilation"]:
                 effective_data[revision] = claimed["global_compilation"][revision]
             else:
@@ -868,21 +883,24 @@ async def resolve_global(project_id, session_id, version, field_ids=None):
             from app.compilation_global_dialogue import question_pool
 
             current = {**effective_data, "audit": audit}
-            registered = await register_initial_decisions(current, question_pool(current), root)
+            registered = await register_initial_decisions(current, question_pool(current), root,
+                                                          layout=layout)
             if registered:
                 # Applied like an ordinary reply: the audit is re-derived with the receipts.
-                effective_data["dialogue"] = {"answers": registered}
+                values = dict(registered.user_values)
+                effective_data["dialogue"] = _registered_dialogue(registered, values)
                 audit = registered_audit(effective_data, layout, project_id, sources)
-                # One more reading of the same request for questions these receipts opened
-                # (Bella, real run: the company clause waited for the signatory, so it was
-                # asked in the dialogue although the request had already answered it).
+                # One more reading of the same request for questions these receipts opened:
+                # a clause that waited for a confirmed branch, or the choice it made applicable.
                 current = {**effective_data, "audit": audit}
                 opened = [q for q in question_pool(current) if q["key"] not in registered]
                 more = await register_initial_decisions(
-                    current, opened, root, name="initial-decisions-2")
+                    current, opened, root, name="initial-decisions-2", layout=layout)
+                values.update({cid: v for cid, v in more.user_values.items() if cid not in values})
                 more = {k: v for k, v in more.items() if k not in registered}
                 if more:
-                    effective_data["dialogue"] = {"answers": {**registered, **more}}
+                    effective_data["dialogue"] = _registered_dialogue({**registered, **more},
+                                                                      values)
                     audit = registered_audit(effective_data, layout, project_id, sources)
         if audit != effective_data["audit"]:
             _save(root / "effective-audit.json", audit, settings.api_key)
@@ -1122,10 +1140,11 @@ def refreshed_audit(db, row, state):
     for field in reused["fields"]:
         if field.get("source_reuse"):
             field.pop("retained_form_target", None)
+    from app import compilation_place_date as place_date
     from app.compilation_user_extraction import restore_fields
 
-    return restore_fields(data, reconcile_branches(
-        {**data, "audit": reused}, layout, row["project_id"], sources))
+    return place_date.restore_fields(data, restore_fields(data, reconcile_branches(
+        {**data, "audit": reused}, layout, row["project_id"], sources)))
 
 
 def _selected(row, state, request, db):
@@ -1206,10 +1225,6 @@ def _selected(row, state, request, db):
             raise HTTPException(409, "Conferma l'applicabilità delle condizioni "
                                 "dei valori selezionati")
     fresh = refreshed_audit(db, row, state)
-    from app.compilation_temporal_hold import validate_releases
-
-    validate_releases({**data, 'audit': fresh}, ids,
-                      load_document_corpus(db, row['project_id']), row['project_id'])
     if recovering and set(ids) - narration_source_ids({**data, "audit": fresh}):
         raise HTTPException(409, "Sintesi incompleta: revisione della proposta non più valida")
     if data.get("generation_revision") == 3 and (

@@ -136,20 +136,20 @@ def test_withdrawn_source_fact_keeps_form_target_and_independent_receipt_digest(
     data.update(conversation_revision=1, generation_revision=3)
     fresh = deepcopy(data["audit"])
     data["audit"] = reuse_selected_person(data, layout, "alpha", sources)
-    before = scope.target(data, "condition:company", ["p2.s0", "p2.s1"])
-    old_field = next(f for f in data["audit"]["fields"] if f["candidate_id"] == "p2.s0")
+    before = scope.target(data, "condition:company", ["p1.s3", "p2.s1"])
+    old_field = next(f for f in data["audit"]["fields"] if f["candidate_id"] == "p1.s3")
     assert old_field.get("source_reuse") and old_field.get("form_evidence")
     user = data["dialogue"]["user_values"]["p0.s0"]
     user.update(value="Paolo Conti", user_quote="Paolo Conti")
     data["dialogue"]["answers"]["field:p0.s0"].update(value="Paolo Conti", user_quote="Paolo Conti")
     reconciled = conversation.reconcile_identity(data, fresh)
-    after = scope.target({**data, "audit": reconciled}, "condition:company", ["p2.s0", "p2.s1"])
+    after = scope.target({**data, "audit": reconciled}, "condition:company", ["p1.s3", "p2.s1"])
     assert after["digest"] == before["digest"]
-    field = next(f for f in reconciled["fields"] if f["candidate_id"] == "p2.s0")
+    field = next(f for f in reconciled["fields"] if f["candidate_id"] == "p1.s3")
     assert not field.get("value") and not field.get("source_evidence")
     assert field["retained_form_target"]
     again = conversation.reconcile_identity({**data, "audit": reconciled}, fresh)
-    assert scope.target({**data, "audit": again}, "condition:company", ["p2.s0", "p2.s1"]) == after
+    assert scope.target({**data, "audit": again}, "condition:company", ["p1.s3", "p2.s1"]) == after
 
 
 def test_guard_context_distinguishes_requested_destinations_without_changing_proof():

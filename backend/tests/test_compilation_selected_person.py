@@ -52,6 +52,28 @@ def case():
     return data, layout, [src]
 
 
+def designate(data, name=None, cid=None, quote=None):
+    """The guarded USER receipt for the FORM-owned name question (ADR-21).
+
+    The registry (from the initial request) and the dialogue record the same receipt; no
+    request sentence selects the signatory by itself.
+    """
+    from app.compilation_signatory_form import signatory_groups
+
+    name = name or NAME
+    if cid is None:
+        cid = signatory_groups(data["catalog"])[0]["name_id"]
+    quote = quote or f"Firmerà {name}."
+    dialogue = data.setdefault("dialogue", {})
+    dialogue.setdefault("answers", {})["field:" + cid] = {
+        "action": "VALUE", "value": name, "user_quote": quote, "provenance": "USER",
+        "label": "Il sottoscritto"}
+    dialogue.setdefault("user_values", {})[cid] = {
+        "value": name, "user_quote": quote, "provenance": "USER", "label": "Il sottoscritto",
+        "origin": "initial_request"}
+    return data
+
+
 def reused(data, layout, sources):
     from app.compilation_source_reuse import reuse_selected_person
 
@@ -63,15 +85,15 @@ def test_binding_prompt_describes_supported_composed_proofs_without_same_chunk_b
     assert "titolo" in TASK and "intestazioni" in TASK and "omonim" in TASK
 
 
-def test_selected_person_yields_eight_source_proposals_without_touching_original_audit():
+def test_selected_person_yields_seven_source_proposals_without_touching_original_audit():
     data, layout, sources = case()
     before = copy.deepcopy(data)
     audit = reused(data, layout, sources)
     fields = [f for f in audit["fields"] if f.get("source_reuse")]
-    assert len(fields) == 8
+    assert len(fields) == 7
+    # ADR-21: the role is never read from one SOURCE line format; it stays a FORM question.
     assert {f["proposed_value"] for f in fields} == {
-        "Torino", "TO", "12 gennaio 1985", "Milano", "MI", "Roma 24",
-        "NREADA85A52L219R", "amministratrice unica"}
+        "Torino", "TO", "12 gennaio 1985", "Milano", "MI", "Roma 24", "NREADA85A52L219R"}
     assert all(f["proposal_grounding"] == "GROUNDED_PROPOSAL" for f in fields)
     assert all(f["source_evidence"] and f["written_value"] is None for f in fields)
     assert all(f["source_reuse"]["identity_evidence"] for f in fields)

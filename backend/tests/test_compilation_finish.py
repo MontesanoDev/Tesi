@@ -18,9 +18,10 @@ from app.intents import ChatDecision, route_compilation_control
 
 
 def branches(s, conditions):
-    for index, (field, condition) in enumerate(zip(s["fields"], conditions, strict=True)):
-        reviewed = branch_field(field["id"], condition, section=f"section-{index}",
-                                entity="person" if index % 2 else "company")
+    for field, condition in zip(s["fields"], conditions, strict=True):
+        # One reviewed section and subject: since ADR-21 no heading wording widens the
+        # owner of a condition beyond its own section.
+        reviewed = branch_field(field["id"], condition, section="section-0", entity="company")
         reviewed["form_evidence"] = field["form_evidence"]
         field.update(reviewed)
     s["chat_workflow"]["active_clarifications"] = []
