@@ -414,8 +414,7 @@ def frozen_case(slug):
 
 
 @pytest.mark.parametrize('cid', ['p12.s0', 'p12.s1', 'p12.s2', 'p12.s3', 'p13.s0', 'p13.s1',
-    'p13.s2', 'p13.s3', 'p14.s0', 'p51.s0', 'p52.s0', 'p53.s0', 'p53.s1',
-    'p53.s2', 'p53.s4', 'craa:p5.s0'])
+    'p13.s2', 'p13.s3', 'p14.s0', 'craa:p5.s0'])
 def test_each_original_factual_omission_waits_for_the_users_name_receipt(cid):
     """ADR-21: these omissions were recovered from the request sentence naming the signatory.
 
@@ -434,13 +433,17 @@ def test_each_original_factual_omission_waits_for_the_users_name_receipt(cid):
     assert result['facts'] == old['facts'] and result['bindings'] == old['bindings']
 
 
-def test_a_company_omission_is_still_recovered_without_any_name_receipt():
+@pytest.mark.parametrize('cid', ['p15.s0', 'p51.s0', 'p52.s0', 'p53.s0', 'p53.s1', 'p53.s2',
+                                 'p53.s4'])
+def test_a_company_or_role_holder_omission_is_still_recovered_without_any_name_receipt(cid):
+    """ADR-22: a person holding a FORM role (not the signatory) is proved by the role records,
+    whose labels are read with or without qualifiers; no name receipt is involved."""
     data, layout, sources = frozen_case('minervino')
     old = reuse_selected_person(data, layout, data['project_id'], sources)
-    assert not grounded(next(f for f in old['fields'] if f['candidate_id'] == 'p15.s0'))
+    assert not grounded(next(f for f in old['fields'] if f['candidate_id'] == cid))
     result = reuse_selected_person({**data, 'backend_revision': 13}, layout,
                                    data['project_id'], sources)
-    field = next(f for f in result['fields'] if f['candidate_id'] == 'p15.s0')
+    field = next(f for f in result['fields'] if f['candidate_id'] == cid)
     assert grounded(field) and field['source_evidence'] and field['written_value'] is None
     assert result['conditions'] == old['conditions']
     assert result['facts'] == old['facts'] and result['bindings'] == old['bindings']

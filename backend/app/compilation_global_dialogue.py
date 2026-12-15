@@ -478,6 +478,9 @@ def continuation_receipt(dialogue, *, newly_held=False):
     if implied := latest.get("implied_labels"):
         names = "; ".join(dict.fromkeys(f"«{short_form_text(text)}»" for text in implied))
         parts.append(f"La stessa conferma vale per {names}: riguarda la stessa società.")
+    if implied := latest.get("implied_choices"):
+        names = "; ".join(dict.fromkeys(f"«{short_form_text(text)}»" for text in implied))
+        parts.append(f"Vale anche come scelta dell'opzione {names}.")
     if records := [r for r in accepted if r["action"] == "VALUE"
                    and r.get("write_authorized") is not False and "usable_for_draft" not in r]:
         parts.append(f"Ho registrato: {labels(records)}.")
@@ -1705,8 +1708,166 @@ def _retry_question(q):
     return DialogueQuestion(slot=q["slot"], question=text)
 
 
+COMPACT_QUESTIONS = 3  # found + up to three questions + what remains + exit: six lines.
+PARTIAL_EXIT = ("Se preferisci fermarti qui, scrivi «bozza parziale»: la preparo con i dati "
+                "già verificati e lascio vuoto il resto.")
+
+
+def compact_enabled(data):
+    """v6 narrator format (profile flag `dialogue_coverage_revision`)."""
+    from app.compilation_profile import coverage
+
+    return coverage(data)
+
+
+def _one_line(text, limit=200):
+    return readable(re.sub(r"\s*\n+\s*", " ", str(text or "")), limit)
+
+
+# Roles named first in the «found» line: who represents, then who signs the technical work.
+KEY_ROLES = ("legale_rappresentante", "amministratore_unico", "amministratore_delegato",
+             "presidente_cda", "titolare", "procuratore", "direttore_tecnico",
+             "responsabile_progettazione")
+
+
+def key_people(data, sources):
+    """(role, name) of the designated signatory and of the single holder, at the reference
+    date, of each key domain role (compilation_person_cards); at most three."""
+    from app.compilation_conversation import _designated
+    from app.compilation_person_cards import ROLES, holders, reference_date
+
+    people = [("firma", name) for _, (_, name) in _designated(data).items()]
+    shown = {_plain(name) for _, name in people}
+    reference = reference_date(data)
+    for key in KEY_ROLES if sources else ():
+        found = holders(sources, ROLES[key][0], reference)
+        if len(found) == 1 and _plain(found[0][0]["name"]) not in shown:
+            people.append((ROLES[key][0], found[0][0]["name"]))
+            shown.add(_plain(found[0][0]["name"]))
+    return people[:3]
+
+
+def compact_context(data, pool, sources=()):
+    """What the compact message needs from the session: key names, field labels with their
+    proposed values for each slot, and the topic of each open question (whole pool)."""
+    from app.compilation_conversation import user_topic
+
+    audit = data.get("audit") or {}
+    fields = {f["candidate_id"]: f for f in audit.get("fields", [])}
+    users = (data.get("dialogue") or {}).get("user_values", {})
+    people = key_people(data, list(sources))
+    labels = {}
+    for q in pool:
+        shown = []
+        for cid in q.get("field_ids", []):
+            field = fields.get(cid, {})
+            label = short_form_text(shown_label(field, with_value=False) or "", 60)
+            value = field.get("proposed_value")
+            if value is None and isinstance(field.get("proposal"), dict):
+                value = field["proposal"].get("value")
+            if cid in users and not isinstance(users[cid].get("value"), bool):
+                value = users[cid]["value"]
+            if label and no_technical_ids(label):
+                shown.append(f"{label} «{_one_line(value, 60)}»" if isinstance(value, str)
+                             and value.strip() else label)
+        labels[q["key"]] = list(dict.fromkeys(shown))
+    topics = {}
+    for q in pool:
+        topic = user_topic(data, q)
+        name = short_form_text(q.get("label") or "", 50)
+        topics[q["key"]] = (name[:1].lower() + name[1:] if topic and name
+                            else f"conferma di {(labels.get(q['key']) or [name or 'un dato'])[0]}")
+    documented = sum(1 for f in audit.get("fields", []) if documented_proposal(f))
+    return {"people": people, "labels": labels, "topics": topics,
+            "order": [q["key"] for q in pool], "documented": documented}
+
+
+def compact_question(slot, text, compact):
+    """One closed question in one line: the real destinations, the options, the consequence."""
+    shown = {}
+    labels = compact["labels"].get(slot["key"], [])
+    if slot["kind"] == "applicability" and not slot.get("authorization"):
+        listed = ", ".join(labels[:4]) + (f" e altri {len(labels) - 4}" if len(labels) > 4
+                                          else "")
+        clause = short_form_text(slot.get("condition"), 110)
+        # The FORM clause is the reason of the question when it reads as a statement.
+        stated = (len(clause.split()) >= 4 and not re.search(
+            r"\b(?:di|del|della|dei|degli|a|al|in|per|con|da|e|o)$", clause, re.I))
+        if listed and any("«" in label for label in labels) and stated:
+            text = (f"Nel vostro caso vale «{clause}»? Sì: inserisco {listed}; no: restano "
+                    "vuoti.")
+            shown = {"destinations_shown": True}
+        elif listed and any("«" in label for label in labels):
+            text = f"Inserisco {listed}? Sì: li scrivo nel modulo; no: restano vuoti."
+            shown = {"destinations_shown": True}
+        elif listed and len(clause) >= 4:
+            text = (f"Nel vostro caso vale «{clause}» (riguarda: {listed})? Sì: compilo quella "
+                    "parte; no: resta vuota.")
+            shown = {"destinations_shown": True}
+        else:
+            text = _one_line(text) + " Sì: lo applico; no: resta escluso."
+    elif slot["kind"] == "decision":
+        lines = [line for line in str(slot.get("question") or text).splitlines() if line.strip()]
+        clause = short_form_text(lines[1], 90) if len(lines) > 1 else ""
+        consequence = {
+            "designation": "Scrivo i nomi sulle righe del modulo; la casella della "
+                           "dichiarazione la barro solo se lo confermi espressamente.",
+            "attestation": "Sì, confermo: barro la casella; se rinvii resta vuota.",
+        }.get(slot.get("decision_type"), "La registro nel report; se rinvii, resta aperta.")
+        text = (_one_line(lines[0] if lines else text, 160)
+                + (f" («{clause}»)" if clause else "") + " " + consequence)
+    elif slot["kind"] == "choice":
+        options = [short_form_text(o, 60) for o in slot.get("alternatives") or []]
+        asked = [line for line in str(slot.get("question") or text).splitlines() if "?" in line]
+        first = (asked or [text])[0].split("?")[0] + "?"
+        text = (_one_line(first, 140) + (" " + "; ".join(
+            f"{i}) {o}" for i, o in enumerate(options, 1)) if options else "")
+            + ". La scelta decide quali parti del modulo compilo.")
+    elif slot["kind"] == "value" and (slot.get("backend_alternatives")
+                                      or slot.get("documented_alternatives")
+                                      or slot.get("subject_uncertain") or "«" in text):
+        # The backend question already names the concrete values or candidates.
+        text = _one_line(text, 500).rstrip() + " Se rinvii, resta vuoto."
+    elif slot["kind"] == "value":
+        label = (labels or [short_form_text(slot.get("label") or "", 60)])[0]
+        text = f"Cosa scrivo in «{label}»? Se rinvii, resta vuoto."
+    return _one_line(text, 600), shown
+
+
+def compact_message(receipt, slots, pool, compact, exportable_count):
+    """(1) what I found, (2) closed questions, (3) what remains, (4) the partial-draft exit."""
+    found = []
+    if receipt := _one_line(receipt, 220):
+        found.append(receipt)
+    names = "; ".join(f"{role} {name}" for role, name in compact["people"])
+    count = compact["documented"]
+    found.append(f"Dalle fonti ho {count} dati verificabili" + (f" ({names})." if names
+                                                                  else "."))
+    lines = [" ".join(found)]
+    asked = {q["key"] for q in slots}
+    lines += [f"{i}. {q['question']}" if len(slots) > 1 else q["question"]
+              for i, q in enumerate(slots, 1)]
+    rest = list(dict.fromkeys(compact["topics"][key] for key in compact.get(
+        "order", [q["key"] for q in pool]) if key not in asked and key in compact["topics"]))
+    if slots:
+        lines.append("Poi restano: " + ", ".join(rest[:4]) + (
+            f" e altri {len(rest) - 4}" if len(rest) > 4 else "") + "." if rest
+            else "Dopo questa risposta non restano domande aperte.")
+        lines.append(PARTIAL_EXIT if exportable_count else
+                     PARTIAL_EXIT.replace("con i dati già verificati",
+                                          "anche se ora sarebbe senza valori"))
+    else:
+        lines.append("Non restano domande aperte.")
+        lines.append("Posso preparare la bozza parziale con i dati verificati, lasciando vuote "
+                     "le parti irrisolte. Vuoi che la generi?" if exportable_count else
+                     "Al momento nessun valore può essere inserito in sicurezza. Posso "
+                     "preparare una copia del modulo senza valori. Vuoi che la generi?")
+    return "\n".join(lines)
+
+
 def render_dialogue(plan, pool, *, exportable_count=None, follow_up=False,
-                    require_confirmation=False, fill_open=False, conversational=False):
+                    require_confirmation=False, fill_open=False, conversational=False,
+                    compact=None):
     by_slot = {q["slot"]: q for q in pool}
     if (len({q.slot for q in plan.questions}) != len(plan.questions)
             or any(q.slot not in by_slot for q in plan.questions)):
@@ -1791,9 +1952,19 @@ def render_dialogue(plan, pool, *, exportable_count=None, follow_up=False,
                 text = text.rstrip(" ?") + about + "?"
             shown = {"destinations_shown": bool(about or slot.get("extension")
                                                 or "(riguarda:" in text)}
+        if compact is not None:
+            text, shown = compact_question(slot, text, compact)
         slots.append({**slot, "slot": i + 1, "question": text, **shown})
     if not no_technical_ids(plan.message):
         raise ValueError("Sintesi con identificativi tecnici")
+    if compact is not None:
+        slots = slots[:COMPACT_QUESTIONS]
+        message = compact_message(plan.message if follow_up else "", slots, pool, compact,
+                                  exportable_count)
+        return {"message": message, "phase": "READY",
+                "empty_export_offered": exportable_count == 0,
+                "question": {"kind": "clarifications" if slots else "generate",
+                             "field_ids": [], "slots": slots, "message": message}}
     message = plan.message
     if slots:
         message += "\n\n" + "\n".join(
@@ -1846,8 +2017,10 @@ async def _narrate_once(data, folder):
     revised = data.get("dialogue_revision") == 1
     if revised:
         context["reference_date"] = datetime.now(UTC).date().isoformat()
+    saved_sources = []
     if (folder / "input.json").is_file():
         saved_input = json.loads((folder / "input.json").read_text())
+        saved_sources = saved_input.get("sources", [])
         context["source_availability"] = source_availability_context(
             data.get("audit") or {}, saved_input.get("sources", []),
             (data.get("dialogue") or {}).get("answers", {}))
@@ -1902,10 +2075,18 @@ async def _narrate_once(data, folder):
             plan, irregular = expanded_plan(plan, model_class, len(_review_window(data)))
         if not follow_up and not no_technical_ids(plan.message):
             raise ValueError("Sintesi con identificativi tecnici")
+        report_notes = []
         if not follow_up:
             # Only the absence claims go; questions/holds stay intact.
-            plan = plan.model_copy(update={"message": role_safe_message(
-                absence_safe_message(plan.message), data)})
+            safe = role_safe_message(absence_safe_message(plan.message), data)
+            if compact_enabled(data):
+                # v6: the caveats are notes for the report, not chat for the USER.
+                for caveat in (ABSENCE_CAVEAT, ROLE_CAVEAT):
+                    if caveat in safe:
+                        report_notes.append(caveat)
+                        safe = safe.replace(caveat, "").strip()
+                safe = safe or "Ho analizzato il modulo e le fonti."
+            plan = plan.model_copy(update={"message": safe})
         from app.compilation_global_sessions import review_fields
 
         proposals = _review_window(data)
@@ -1954,12 +2135,21 @@ async def _narrate_once(data, folder):
             plan = DialoguePlan(message=message or continuation_receipt(previous, newly_held=bool(
                 held - set(previous.get("held_candidate_ids", [])))), **plan.model_dump())
         elif notice := coverage_notice(data.get("audit") or {}):
-            plan = plan.model_copy(update={"message": plan.message + "\n\n" + notice})
+            if compact_enabled(data):
+                report_notes.append(notice)
+            else:
+                plan = plan.model_copy(update={"message": plan.message + "\n\n" + notice})
         selection = export_selection({"global_compilation": {
             **data, "fields": review_fields(data), "dialogue": {
                 **(data.get("dialogue") or {}), **reviewed, "phase": "READY", "error": None}}})
         if revised and not follow_up:
-            plan = plan.model_copy(update={"message": plan.message + registered_notice(data)})
+            if compact_enabled(data):
+                if registered := registered_notice(data).strip():
+                    report_notes.append(registered)
+            else:
+                plan = plan.model_copy(update={"message": plan.message + registered_notice(
+                    data)})
+        compact = compact_context(data, pool, saved_sources) if compact_enabled(data) else None
         if conversational(data):
             from app.compilation_conversation import selective_pool
 
@@ -1970,8 +2160,12 @@ async def _narrate_once(data, folder):
                                   if q.slot in {p["slot"] for p in pool}]})
         result = render_dialogue(plan, pool, exportable_count=len(selection[0]) + len(selection[2]),
                                 follow_up=follow_up, require_confirmation=True,
-                                fill_open=revised, conversational=conversational(data))
+                                fill_open=revised, conversational=conversational(data),
+                                compact=compact)
         result.update(**reviewed)
+        if report_notes:
+            result["report_notes"] = list(dict.fromkeys(
+                [*(data.get("dialogue") or {}).get("report_notes", []), *report_notes]))
         if (data.get("audit") or {}).get("version") == 12:
             # Finite progress: each successful step reviews up to 40 remaining
             # proposals from this immutable global audit. Never another global
@@ -2273,6 +2467,17 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                         raise ValueError("Decisione USER non univoca o non letterale")
                     # No mapping to fields, no SOURCE fact, applicability or checkbox assent.
                     record.update(value=reply.value, verification="PENDING_DESTINATION_REVIEW")
+                    from app.compilation_user_decisions import write_decision
+
+                    # ADR-26 (v6): designations and confirmed declarations are written.
+                    boxed = [s for s in slots.values() if s.get("kind") == "decision" and any(
+                        data["catalog"]["candidates"].get(c, {}).get("type") == "checkbox"
+                        for c in s["field_ids"])]
+                    if written := write_decision(
+                            data, slot, {**record, "key": slot["key"]},
+                            sessions.read_original(row), message, alone=boxed == [slot]):
+                        record.update(write_authorized=True, written_fields=written,
+                                      verification="USER_DECISION_WRITTEN")
                 elif slot["kind"] == "choice" and reply.action == "VALUE":
                     from app.compilation_choices import user_choice
 
@@ -2466,11 +2671,20 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                 _save(get_storage_path().resolve() / data["artifact_path"] / name,
                       data["audit"], "")
                 data["review_audit_name"] = name
-            data["audit"] = place_date.restore_fields(
-                data, extraction.restore_fields(data, data["audit"]))
+            from app.compilation_user_decisions import restore_fields as decided
+
+            data["audit"] = decided(data, place_date.restore_fields(
+                data, extraction.restore_fields(data, data["audit"])))
             extraction.mark_usable(data, accepted)
             if implied := conversation.imply_label_receipts(data):
                 dialogue["latest_turn"]["implied_labels"] = implied
+            # v6: one confirmation per entity of a clause; a confirmed branch is its option.
+            if entities := conversation.imply_entity_receipts(data):
+                dialogue["latest_turn"]["implied_entities"] = entities
+            if choices := conversation.imply_branch_choices(data):
+                dialogue["latest_turn"]["implied_choices"] = choices
+            if identity := conversation.imply_option_identity(data):
+                dialogue["latest_turn"]["implied_option_data"] = identity
             dialogue.update(phase="PENDING", question=None)
         else:
             question = dialogue.get("question")
@@ -2575,7 +2789,21 @@ def checked_user_fields(row, state, request):
                     original == "unknown" and (applies is not True
                                               or c not in request.confirmed_condition_ids)):
                 raise HTTPException(409, "Applicabilità del valore USER non confermata")
-        if checkbox:
+        if checkbox and user.get("origin") == "decision":
+            # ADR-26: a declaration box ticked by an explicit USER assent to its own decision.
+            decision = dialogue.get("answers", {}).get(user.get("decision_key") or "", {})
+            receipt = dialogue.get("answers", {}).get("field:" + cid, {})
+            if (user["value"] is not True or not user.get("assent_quote")
+                    or decision.get("provenance") != "USER"
+                    or decision.get("write_authorized") is not True
+                    or (decision.get("written_fields") or {}).get(cid) is not True
+                    or receipt.get("assent_quote") != user["assent_quote"]
+                    or cid not in decision.get("affected_fields", [])):
+                raise HTTPException(422, "Dichiarazione USER non confermata espressamente")
+            checked = {"cell_id": cid, "label": field["label"], "kind": "declaration",
+                       "written_value": True, "validation_codes": [],
+                       "validation_notes": [], "status": "proposed"}
+        elif checkbox:
             key = user.get("choice_group_id")
             group = data["audit"].get("choice_groups", {}).get(key, {})
             answer = dialogue.get("answers", {}).get("choice:" + str(key), {})

@@ -206,11 +206,21 @@ def test_missing_attributes_do_not_negate_the_asserted_role():
     assert result["fields"][0]["condition_checks"]["c"]["result"] == "unknown"
 
 
-def test_a_negated_role_sentence_is_never_rewritten_into_an_assertion():
-    """ADR-21: no SOURCE wording turns a negation of the role into a distinction."""
+def test_a_non_equivalence_sentence_limits_an_inference_and_keeps_the_role():
+    """ADR-22: «non equivale a», «non comporta» deny an inference, not the stated role."""
+    for sentence in ("Il ruolo aziendale non equivale a una designazione per uno specifico "
+                     "incarico.", "Questa funzione non comporta poteri di firma."):
+        data = identity_case()
+        data[1][0]["content"] += "\n\n" + sentence
+        assert_grounded(data, "verified_person_records")
+
+
+@pytest.mark.parametrize("sentence", [
+    "Il ruolo è cessato il 3 marzo 2025.", "Non è più in carica.",
+    "Nomina da confermare dall'assemblea."])
+def test_a_ceased_denied_or_uncertain_role_still_vetoes(sentence):
     data = identity_case()
-    data[1][0]["content"] += (
-        "\n\nIl ruolo aziendale non equivale a una designazione per uno specifico incarico.")
+    data[1][0]["content"] += "\n" + sentence
     field = audit(data)["fields"][0]
     assert field.get("proposal_grounding") != "GROUNDED_PROPOSAL"
 

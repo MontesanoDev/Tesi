@@ -9,6 +9,10 @@ ADR-21 (14 December 2026): the inline signatory grammar of one FORM, the request
 naming the signatory and the role lines of one SOURCE format were removed. The person is
 selected only by a guarded USER reply to the FORM-owned name question, in the dialogue or
 from the initial request (compilation_decision_registry).
+
+ADR-22 (v6): the selected person's properties and role come from the generic person-card reader
+(compilation_person_cards): any SOURCE layout, labels with or without qualifiers, the role valid
+at the reference date.
 """
 
 import re
@@ -18,16 +22,9 @@ from copy import deepcopy
 from app.compilation_global import _allowed_sources, _citation_audit, _shared_facts
 from app.compilation_global_contract import SourceSpan
 from app.compilation_profile import generic
-from app.compilation_role_records import _identity as record_identity
-from app.compilation_role_records import _same_person, _subject_records, _text, _uncertain
+from app.compilation_role_records import _same_person, _text
 from app.compilation_sessions import validate_value
 
-_PROPERTIES = {
-    "luogo di nascita": "birth", "data di nascita": "date",
-    "comune di residenza": "residence", "indirizzo di residenza": "address",
-    "codice fiscale personale": "cf",
-    "codice fiscale": "cf", "nome": "first", "cognome": "last",
-}
 
 def _signatory_groups(data):
     from app.compilation_signatory_form import inline_signatory_names, signatory_groups
@@ -72,61 +69,54 @@ def _replaceable(field, audit, name, value, prop):
                  and _text(fact.get("value", "")) == _text("via " + value)))
 
 
-def _profiles(sources, name):
-    """Read explicit labelled profiles; overlapping chunks remain independent."""
-    records = []
-    for source in sources:
-        if source.get("category") == "general":
-            continue
-        lines = source["content"].splitlines()
-        for index, line in enumerate(lines):
-            # ADR-21: a section titled with the person's name, with or without a dash-separated
-            # qualifier; no heading word of one SOURCE format is required.
-            heading = re.fullmatch(r"\s*#{1,6}\s+(.+?)(?:\s+[-–—]\s+[^\n]*)?\s*", line)
-            if not heading or _text(heading[1]) != _text(name):
-                continue
-            values, quotes, conflict = {}, {}, False
-            for item in lines[index + 1:]:
-                if re.match(r"\s*#{1,6}\s+", item):
-                    break
-                prop = re.fullmatch(r"\s*-\s+([^:\n]+):\s*(.+?)\.?\s*", item)
-                if not prop or (key := _PROPERTIES.get(_text(prop[1]))) is None:
-                    if item.strip():
-                        break  # New prose/person is outside the labelled profile.
-                    continue
-                value = prop[2].strip()
-                if _uncertain(value) or key in values and _text(values[key]) != _text(value):
-                    conflict = True
-                values[key], quotes[key] = value, item
-            records.append({"source": source, "header": line, "values": values,
-                            "quotes": quotes, "conflict": conflict})
-    return records
-
-
 def _identity(sources, name):
-    sources = list(sources)
-    records = _profiles(sources, name)
-    if not records or any(r["conflict"] for r in records):
+    """ADR-22: the person's card from the generic reader (compilation_person_cards), in any
+    SOURCE layout. A personal tax code is required; homonyms, two tax codes for one name or one
+    tax code for two names leave the person unidentified. Each property keeps its own line."""
+    from app.compilation_person_cards import person
+
+    sources = [s for s in sources if s.get("category") != "general"]
+    found = person(sources, name)
+    if not found or "name" in found["conflicts"] or "cf" not in found["attributes"]:
         return None
-    for key in _PROPERTIES.values():
-        if len({_text(r["values"][key]) for r in records if key in r["values"]}) > 1:
-            return None
-    complete = [r for r in records if re.fullmatch(r"[A-Z0-9]{16}", r["values"].get("cf", ""))
-                and _text(r["values"].get("first", "") + " " + r["values"].get("last", ""))
-                == _text(name)]
-    if not complete:
+    by_chunk = {s["chunk_id"]: s for s in sources}
+    attributes = found["attributes"]
+    values = {k: v["value"] for k, v in attributes.items()}
+    quotes = {k: v["quote"] for k, v in attributes.items()}
+    source_of = {v["quote"]: by_chunk[v["chunk_id"]] for v in attributes.values()}
+    card = attributes["cf"]["card"]
+    source_of.setdefault(card["header"], by_chunk[card["chunk_id"]])
+    return {"source": by_chunk[card["chunk_id"]], "header": card["header"], "values": values,
+            "quotes": quotes, "source_of": source_of, "person": found, "by_chunk": by_chunk}
+
+
+def _signatory_role(data, profile, receipt):
+    """«In qualità di»: the signatory's role valid at the reference date (ADR-22).
+
+    Several valid roles: the one the USER named with the designation, otherwise the only
+    representation role. Ceased, future or uncertain roles never count. The value is the literal
+    SOURCE span of that role, without company, scenario or date qualifiers."""
+    from app.compilation_person_cards import (
+        REPRESENTATION,
+        canonical_roles,
+        reference_date,
+        role_value,
+        valid_roles,
+    )
+
+    valid = valid_roles(profile["person"], reference_date(data))
+    wanted = canonical_roles(receipt.get("user_quote", ""))
+    chosen = [r for r in valid if set(r["roles"]) & wanted] if wanted else [
+        r for r in valid if set(r["roles"]) & REPRESENTATION]
+    values = {_text(role_value(r, wanted)): r for r in chosen if role_value(r, wanted)}
+    if len(values) != 1:
         return None
-    cf = _text(complete[0]["values"]["cf"])
-    for source in sources:
-        if source.get("category") == "general":
-            continue
-        for record in _subject_records(source["content"], None):
-            other_cf = record_identity(record).get("cf")
-            same_name = _same_person(record["subject"], name)
-            if (same_name and other_cf and other_cf != cf) or (not same_name and other_cf == cf):
-                return None  # Includes homonyms in differently formatted records.
-    # No property transfer between partial records or people joined by name.
-    return max(complete, key=lambda r: len(r["values"]))
+    role = next(iter(values.values()))
+    source = profile["by_chunk"].get(role["chunk_id"])
+    if source is None or role["quote"] not in source["content"]:
+        return None
+    profile["source_of"].setdefault(role["quote"], source)
+    return role_value(role, wanted), role["quote"]
 
 
 def source_reuse_requested(data):
@@ -230,6 +220,8 @@ def _labelled_properties(group, profile):
                                else values[base], quotes[base], prop)
         elif prop in {"date", "cf"} and prop in values:
             result[cid] = (values[prop], quotes[prop], prop)
+        elif prop == "role" and profile.get("role"):
+            result[cid] = (*profile["role"], prop)
         elif prop in {"address", "house"} and "address" in values:
             address = values["address"]
             # A preprinted 'via' may consume that exact prefix only. A corso,
@@ -265,6 +257,8 @@ def _reuse_labelled(data, audit, fields, layout, project_id, sources):
         profile = _identity(sources.values(), name)
         if profile is None:
             continue
+        if "role" in group["targets"].values():
+            profile["role"] = _signatory_role(data, profile, receipt)
         # SOURCE grounding proves a fact, not its attribution to the person
         # selected for these FORM targets. Keep the fact/proof, veto the link.
         for cid in group["targets"]:
@@ -287,19 +281,20 @@ def _reuse_labelled(data, audit, fields, layout, project_id, sources):
                                  "reason": "Soggetto diverso dal firmatario selezionato"}}
                 rejected.pop("proposal_grounding", None)
                 fields[cid] = rejected
-        source = profile["source"]
+        source_of = profile["source_of"]
         properties = _labelled_properties(group, profile)
         properties[name_id] = (name, profile["header"], "name")
-        identity_quotes = [profile["header"], *[profile["quotes"][k]
-                                                for k in ("first", "last", "cf")]]
+        identity_quotes = list(dict.fromkeys([profile["header"], *[
+            profile["quotes"][k] for k in ("first", "last", "cf") if k in profile["quotes"]]]))
         for cid, (value, quote, prop) in properties.items():
             field = fields.get(cid)
             if (not field or cid in (data.get("dialogue") or {}).get("user_values", {})
                     or cid not in data["writable_ids"] or field.get("source_reuse")
                     or not _replaceable(field, audit, name, value, prop)):
                 continue
-            proof_source = source
-            fact = {"subject": name, "entity": "person", "aspect": "identity", "property": prop,
+            proof_source = source_of[quote]
+            fact = {"subject": name, "entity": "person",
+                    "aspect": "representation" if prop == "role" else "identity", "property": prop,
                     "value": value,
                     "evidence": [{"chunk_id": proof_source["chunk_id"], "quote": quote}]}
             validated = _shared_facts({"f": fact}, sources, reject_empty=True)["f"]
@@ -326,7 +321,7 @@ def _reuse_labelled(data, audit, fields, layout, project_id, sources):
                 "birth_province": "Provincia di nascita", "date": "Data di nascita",
                 "cf": "Codice fiscale personale", "residence": "Comune di residenza",
                 "residence_province": "Provincia di residenza", "address": "Via di residenza",
-                "house": "Numero civico di residenza"}
+                "house": "Numero civico di residenza", "role": "Carica del firmatario"}
             fields[cid] = {**field, "label": labels[prop], "kind": "data", "entity": "person",
                 "disposition": "conditional" if conditions else "value", "conditions": conditions,
                 "condition_checks": checks, "validation": "REVIEW_REQUIRED",
@@ -343,7 +338,7 @@ def _reuse_labelled(data, audit, fields, layout, project_id, sources):
                     "form_quote": "\n".join(p["text"] for p in group["proofs"]),
                     "target_proofs": deepcopy(group["proofs"]), "identity_quotes": identity_quotes,
                     "identity_evidence": [_citation_audit(SourceSpan(
-                        chunk_id=source["chunk_id"], quote=q), source, q)
+                        chunk_id=source_of[q]["chunk_id"], quote=q), source_of[q], q)
                         for q in identity_quotes]},
                 "semantic_review_required": True}
             newly_assigned += field.get("proposal") is None
@@ -364,6 +359,7 @@ def reuse_selected_person(data, layout, project_id, sources):
         if cid in users:
             fields[cid] = field
     newly_assigned += _reuse_labelled(data, audit, fields, layout, project_id, source_map)
+    role_holder_pass(data, audit, fields, source_map)
     audit["fields"] = list(fields.values())
     if data.get("backend_revision") == 13:
         from app.compilation_factual_recovery import recover
@@ -396,3 +392,106 @@ def reuse_selected_person(data, layout, project_id, sources):
     from app.compilation_value_completeness import refresh_reused
 
     return refresh_reused(audit, layout, data["catalog"], source_map)
+
+
+# v6 (ADR-27): a FORM label naming a sector role is linked to the person who holds that role at
+# the reference date. The domain vocabulary (compilation_person_cards.ROLES) replaces the
+# literal comparison of FORM and SOURCE role labels; a role ceased or not yet started vetoes.
+
+def _form_roles(data, cid, reach=3):
+    """Domain roles named by the destination's own paragraph or by the nearest preceding
+    paragraph that names one (at most `reach` paragraphs back, never across a table)."""
+    from app.compilation_person_cards import roles_in
+
+    catalog = data["catalog"]
+    body = []
+    for block in catalog.get("blocks", []):
+        if block.get("tables"):
+            body.append(None)
+        body.extend(block.get("paragraphs", []))
+    index = {p["id"]: i for i, p in enumerate(body) if p is not None}
+    start = index.get(catalog["candidates"].get(cid, {}).get("context_id"))
+    if start is None:
+        return set()
+    for i in range(start, max(start - reach, -1), -1):
+        if body[i] is None:
+            return set()
+        if roles := {key for key, *_ in roles_in(body[i].get("text", ""))}:
+            return roles
+    return set()
+
+
+def role_holder_pass(data, audit, fields, source_map):
+    """Recover a person fact refused only for its role link, veto one whose role is not valid.
+
+    Recovery: the fact is SOURCE-grounded, its only errors are the role binding's, and its
+    subject is the single holder, at the reference date, of the roles the FORM names there.
+    Veto: the FORM names roles and the subject holds none of them at that date, while the
+    SOURCE records that role for the subject with dates or a cessation.
+    """
+    from app.compilation_person_cards import (
+        ROLES,
+        holders,
+        person,
+        reference_date,
+        role_valid,
+    )
+    from app.compilation_profile import coverage
+
+    if not coverage(data):
+        return 0
+    reference = reference_date(data)
+    sources = list(source_map.values())
+    changed = 0
+    for cid, field in list(fields.items()):
+        if field.get("source_reuse") or cid in (data.get("dialogue") or {}).get(
+                "user_values", {}):
+            continue
+        proposal = field.get("proposal") if isinstance(field.get("proposal"), dict) else {}
+        fact = audit.get("facts", {}).get(field.get("fact_id") or proposal.get("fact_id") or "")
+        if (not fact or fact.get("entity") != "person"
+                or fact.get("validation") != "GROUNDED_PROPOSAL"):
+            continue
+        wanted = _form_roles(data, cid)
+        if not wanted:
+            continue
+        found = person(sources, fact.get("subject", ""))
+        if found is None:
+            continue
+        recorded = [r for r in found["roles"] if set(r["roles"]) & wanted]
+        valid = [r for r in recorded if role_valid(r, reference)]
+        grounded = (field.get("validation") == "GROUNDED_PROPOSAL"
+                    or field.get("proposal_grounding") == "GROUNDED_PROPOSAL")
+        if grounded and recorded and not valid:
+            fields[cid] = {**field, "validation": "REJECTED", "value": None,
+                           "proposed_value": None, "written_value": None,
+                           "validation_errors": [*field.get("validation_errors", []),
+                                                 "Ruolo non valido alla data di riferimento"],
+                           "role_validity": {"result": "rejected",
+                                             "reference_date": reference.isoformat(),
+                                             "roles": deepcopy(recorded)}}
+            fields[cid].pop("proposal_grounding", None)
+            changed += 1
+            continue
+        binding_errors = set((field.get("subject_binding") or {}).get("validation_errors", []))
+        if (grounded or not binding_errors or set(field.get("validation_errors", []))
+                - binding_errors or not valid):
+            continue
+        names = {h["key"] for key in wanted if key in ROLES
+                 for h, _ in holders(sources, ROLES[key][0], reference)}
+        if names != {found["key"]}:
+            continue
+        role = valid[0]
+        fields[cid] = {**field, "validation": "REVIEW_REQUIRED", "validation_errors": [],
+                       "proposal_grounding": "GROUNDED_PROPOSAL",
+                       "proposed_value": fact["value"], "value": None, "written_value": None,
+                       "fact_id": fact.get("id") or proposal.get("fact_id"),
+                       "source_evidence": deepcopy(fact.get("source_evidence", [])),
+                       "role_holder": {"method": "form_role_holder", "subject": found["name"],
+                                       "roles": sorted(wanted), "role_quote": role["quote"],
+                                       "role_chunk_id": role["chunk_id"],
+                                       "reference_date": reference.isoformat(),
+                                       "original_validation_errors": sorted(binding_errors)},
+                       "semantic_review_required": True}
+        changed += 1
+    return changed

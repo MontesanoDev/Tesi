@@ -1141,10 +1141,11 @@ def refreshed_audit(db, row, state):
         if field.get("source_reuse"):
             field.pop("retained_form_target", None)
     from app import compilation_place_date as place_date
+    from app.compilation_user_decisions import restore_fields as decided
     from app.compilation_user_extraction import restore_fields
 
-    return place_date.restore_fields(data, restore_fields(data, reconcile_branches(
-        {**data, "audit": reused}, layout, row["project_id"], sources)))
+    return decided(data, place_date.restore_fields(data, restore_fields(data, reconcile_branches(
+        {**data, "audit": reused}, layout, row["project_id"], sources))))
 
 
 def _selected(row, state, request, db):
@@ -1320,10 +1321,16 @@ def generate_draft(project_id, session_id, request):
     if notice:
         message += " " + notice
     from app.compilation_global_dialogue import reviewed_doubts_notice
+    from app.compilation_profile import coverage
 
+    report_notes = list((state["global_compilation"].get("dialogue") or {}).get(
+        "report_notes", []))
     if doubts := reviewed_doubts_notice(state["global_compilation"],
                                         set(values) | set(checkbox_values)):
-        message += " " + doubts
+        if coverage(state["global_compilation"]):
+            report_notes.append(doubts)  # v6: an internal check note goes to the report.
+        else:
+            message += " " + doubts
     from app.compilation_global_dialogue import checkbox_review, checkbox_review_notice
 
     boxes = checkbox_review(state["global_compilation"], checkbox_values, cleared, kept_marks)
@@ -1361,7 +1368,8 @@ def generate_draft(project_id, session_id, request):
                            "Bozza parziale: valori selezionati e condizioni "
                            "confermati dall'utente.",
                            "Le proposte non attestano completezza, allegati o ammissibilità.",
-                           "Solo checkbox native con gruppo validato; verificare le altre scelte."]}
+                           "Solo checkbox native con gruppo validato; verificare le altre scelte.",
+                           *dict.fromkeys(report_notes)]}
 
     def on_saved(db, generated):
         current, latest = _row_state(db, project_id, session_id, request.version)

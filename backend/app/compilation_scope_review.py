@@ -88,9 +88,11 @@ def context(data, slots):
                     "form_clause": q.get("condition", ""),
                     "scope_kind": "only_requested_destinations",
                     "other_MODEL_scope_destinations_requested": False}
+    from app.compilation_profile import coverage
+
     return {"revision": 1, "form_blocks": data["catalog"]["blocks"],
             "initial_user_requests": data.get("user_context", []),
-            "slots": targets}
+            "slots": targets, **({"closed_assent_revision": 1} if coverage(data) else {})}
 
 
 def proof(scope_target, reply):

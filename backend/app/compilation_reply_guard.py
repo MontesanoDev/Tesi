@@ -254,6 +254,40 @@ fonti. Resta AMBIGUOUS o UNRELATED se X non è il soggetto atteso o la sezione n
 """
 
 
+_ASSENT = re.compile(r"^\s*(?:s[iì]|confermo|confermiamo|esatto|corretto|giusto|va bene|"
+                     r"ok)\b[\s,.:;!-]*(?P<rest>.*)$", re.I | re.S)
+_RESERVE = re.compile(r"\b(?:non|no|ma|però|tranne|eccetto|salvo|forse|oppure|invece|"
+                      r"tuttavia|solo|soltanto)\b", re.I)
+
+
+def closed_assent(quote, question):
+    """A yes to a closed question: bare, or followed by a precision about the asked fields.
+
+    The precision is compared with the question actually asked (its field labels and values),
+    never with the FORM paragraph around it; a reservation or alternative is not an assent."""
+    match = _ASSENT.match(quote or "")
+    if not match:
+        return False
+    rest = match["rest"].strip(" .!")
+    if not rest:
+        return True
+    if _RESERVE.search(rest) or "?" in rest:
+        return False
+
+    def stems(text):
+        return {w[:5] for w in re.findall(r"[^\W\d_]{4,}", text.casefold())}
+
+    return bool(stems(rest) & stems(question))
+
+
+CLOSED_ASSENT_RULE = """
+Domande chiuse di conferma: «sì», «confermo» o un «sì» seguito da una precisazione
+coerente con i campi citati nella question sono SUPPORTED per quello slot. Confronta la
+precisazione con i campi e i valori della question effettivamente posta, non con
+l'etichetta del paragrafo del modulo vicino.
+"""
+
+
 def requires_scope_check(reply, context):
     if reply.action in WRITE_ACTIONS:
         return True
@@ -316,6 +350,7 @@ async def verify_field_replies(message, context, replies, *, request):
             "ritirano l'uso soltanto dei dati individuati. Nessuna deroga all'ambito FORM."
             if any(s.get("direct_instruction") for s in context["slots"]) else "")
          + (PERSON_REQUEST_RULE if context.get("person_request_rule") else "")
+         + (CLOSED_ASSENT_RULE if (scope or {}).get("closed_assent_revision") == 1 else "")
          + "\nSCHEMA OUTPUT:\n" + json.dumps(schema)},
         {"role": "user", "content": json.dumps({
             "operation": "check_field_reply_scope", "message": message,
@@ -342,6 +377,19 @@ async def verify_field_replies(message, context, replies, *, request):
             # A relevant yes/no to a closed question listing its destinations has that scope.
             shown = {s["slot"] for s in context.get("slots", [])
                      if s.get("kind") == "applicability" and s.get("destinations_shown")}
+            asked = [s for s in context.get("slots", []) if not s.get("direct_instruction")]
+            if scope.get("closed_assent_revision") == 1 and len(asked) == 1:
+                # v6: «sì», «confermo» or a yes with a precision about the asked fields answers
+                # the only closed question of the turn, whatever the model says.
+                only = asked[0]
+                reply = by_slot.get(only["slot"])
+                target = scope["slots"].get(str(only["slot"]), {})
+                if (reply is not None and only["slot"] in shown and only["slot"] in expected
+                        and reply.action == "CONDITION_TRUE"
+                        and closed_assent(reply.user_quote, only.get("question", ""))
+                        and target.get("destinations")
+                        and all(d.get("candidate") for d in target["destinations"])):
+                    verifications[only["slot"]] = proof(target, reply)
             for check in checks:
                 target = scope["slots"].get(str(check.slot), {})
                 closed = (check.slot in shown and by_slot[check.slot].action in {

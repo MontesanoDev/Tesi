@@ -195,3 +195,162 @@ def decision_questions(data, reserved_ids=()):
             append("location_date", "Luogo e data della domanda", ids, [proof(paragraph)],
                    "Quali luogo e data indichi?")
     return pool
+
+
+# v6 (ADR-26): a designation answered by the USER is written on the blank lines of its clause.
+
+def _people_spans(value):
+    """Start offsets of the persons named in a literal designation, in order."""
+    from app.compilation_person_cards import PERSON_NAME, person_name
+
+    starts = []
+    for match in PERSON_NAME.finditer(value):
+        begin, name = match.start(), match[0]
+        # A capitalized designating verb opening the sentence is not part of the name.
+        if (lead := _DESIGNATING.match(name)) and person_name(name[lead.end():]):
+            begin, name = begin + lead.end(), name[lead.end():]
+        if person_name(name) and (not starts or begin > starts[-1]):
+            starts.append(begin)
+    return starts
+
+
+_DESIGNATING = re.compile(r"(?:indic|design|nomin|incaric|propong|scelg|individu|segnal)\w*\s+",
+                          re.I)
+
+
+def designation_values(value, lines):
+    """Literal spans of the USER reply on the blank lines, persons kept whole and in order:
+    {cid: text}. With more persons than lines the first lines take one more person each
+    (balanced); without a recognizable person the whole reply goes on the first line."""
+    value = value.strip()
+    if not lines or not value:
+        return {}
+    starts = _people_spans(value) or [0]  # a lead-in («Indico», «designo») is not a name
+    groups, rest = [], list(starts)
+    for left in range(min(len(lines), len(starts)), 0, -1):
+        take = -(-len(rest) // left)
+        groups.append(rest[0])
+        rest = rest[take:]
+    bounds = [*groups, len(value)]
+    result = {}
+    for cid, begin, end in zip(lines, bounds, bounds[1:]):
+        piece = re.sub(r"\s+(?:e|ed)$", "", value[begin:end].strip(" ,;.")).strip(" ,;.")
+        if piece:
+            result[cid] = piece
+    return result
+
+
+_CONFIRM = re.compile(r"\b(?:confermo|confermiamo|selezion\w*|barr(?:a|o|are|arla|atela)|"
+                      r"spunt\w*)\b", re.I)
+_DECLARED = re.compile(r"\b(?:dichiarazion\w*|casell\w*|attestazion\w*|veridicit\w*)\b", re.I)
+_REFUSED = re.compile(r"\b(?:non|nessun\w*|mai)\s+(?:\w+\s+){0,2}?(?:confermo|confermiamo|"
+                      r"selezion\w*|barr\w*|spunt\w*)", re.I)
+
+
+def box_assent(quote, message, *, alone):
+    """The USER sentence that ticks a declaration box, or None (ADR-12).
+
+    The reply itself may be a plain explicit assent to the closed question («sì», «confermo»);
+    otherwise a sentence of the message must confirm or select a declaration, without a
+    negation of that verb. The message is read only when this slot is the turn's only one
+    with boxes (`alone`), so a confirmation is never shared between two declarations."""
+    from app.compilation_procedural_consent import explicit_assent
+
+    if explicit_assent(quote):
+        return quote
+    for sentence in re.split(r"(?<=[.;!?])\s+", quote + ("\n" + message if alone else "")):
+        if (_CONFIRM.search(sentence) and _DECLARED.search(sentence)
+                and not _REFUSED.search(sentence)):
+            return sentence.strip()
+    return None
+
+
+def write_decision(data, slot, record, layout, message, *, alone):
+    """ADR-26 (v6): the USER answer to a designation or attestation is written.
+
+    Text lines of a designation take literal spans of the reply (one or more persons per line).
+    A declaration box of the clause is ticked only with an explicit USER assent (`box_assent`),
+    never from names, SOURCE facts or a branch. Each value has its own receipt; the DOCX
+    validator and the export gates check them like any USER value. Returns {cid: value}."""
+    from app.compilation_profile import coverage
+    from app.compilation_scope_review import scope_receipt
+    from app.compilation_sessions import validate_value
+
+    kind = slot.get("decision_type")
+    if not coverage(data) or kind not in {"designation", "attestation"}:
+        return {}
+    candidates = data["catalog"]["candidates"]
+    lines = [c for c in slot["field_ids"] if candidates.get(c, {}).get("type") == "text"]
+    boxes = [c for c in slot["field_ids"] if candidates.get(c, {}).get("type") == "checkbox"]
+    values = designation_values(record.get("value") or "", lines) if kind == "designation" \
+        else {}
+    assent = box_assent(record["user_quote"], message, alone=alone) if boxes else None
+    if assent:
+        values.update(dict.fromkeys(boxes, True))
+    dialogue = data["dialogue"]
+    written = {}
+    for cid, value in values.items():
+        field = decision_field(data, cid, slot)
+        if field is None or type(value) is str and validate_value(
+                layout, {**field, "id": cid}, value, user=True)["validation_codes"]:
+            continue
+        quote = record["user_quote"]
+        reply = {"action": "VALUE", "user_quote": quote, "value": value}
+        receipt = {"action": "VALUE", "user_quote": quote, "provenance": "USER",
+                   "label": field["label"], "value": value, "origin": "decision",
+                   "decision_key": record["key"],
+                   "ambiguity_check": record.get("ambiguity_check"),
+                   **({"assent_quote": assent} if value is True else {})}
+        data["audit"]["fields"] = [field if f["candidate_id"] == cid else f
+                                   for f in data["audit"]["fields"]]
+        receipt.update(scope_receipt(data, "field:" + cid, [cid], reply))
+        dialogue.setdefault("answers", {})["field:" + cid] = receipt
+        dialogue.setdefault("user_values", {})[cid] = {
+            "value": value, "user_quote": quote, "provenance": "USER", "label": field["label"],
+            "origin": "decision", "decision_key": record["key"],
+            **({"assent_quote": assent} if value is True else {})}
+        written[cid] = value
+    return written
+
+
+def _evidence(data, cid, evidence):
+    """A box quotes its own FORM line; a blank line quotes the clause that introduces it."""
+    candidate = data["catalog"]["candidates"].get(cid, {})
+    paragraphs = {p["id"]: p for b in data["catalog"].get("blocks", [])
+                  for p in b.get("paragraphs", [])}
+    own = paragraphs.get(candidate.get("context_id"), {})
+    if candidate.get("type") == "checkbox" and re.search(r"[^\W_]", own.get("text", "")):
+        return {"paragraph_id": own["id"], "quote": own["text"]}
+    proof = (evidence if isinstance(evidence, list) else [evidence or {}])[0] or {}
+    return {"paragraph_id": proof.get("paragraph_id"), "quote": proof.get("quote", "")}
+
+
+def decision_field(data, cid, slot):
+    field = next((f for f in data["audit"]["fields"] if f["candidate_id"] == cid), None)
+    if not field or cid not in data["writable_ids"] or (
+            field.get("validation_errors")
+            and data["catalog"]["candidates"].get(cid, {}).get("type") != "checkbox"):
+        return None
+    return {**field, "label": field.get("label") or slot.get("label") or "Decisione",
+            "kind": field.get("kind") or "data", "disposition": "missing",
+            "form_evidence": field.get("form_evidence") or _evidence(
+                data, cid, slot.get("form_evidence"))}
+
+
+def restore_fields(data, audit):
+    """After a revalidation, destinations holding a USER decision keep their FORM metadata."""
+    users = (data.get("dialogue") or {}).get("user_values", {})
+    answers = (data.get("dialogue") or {}).get("answers", {})
+    kept = {cid: v for cid, v in users.items() if v.get("origin") == "decision"}
+    if not kept:
+        return audit
+    fields = []
+    for field in audit.get("fields", []):
+        cid = field["candidate_id"]
+        decision = answers.get(kept.get(cid, {}).get("decision_key") or "", {})
+        if cid in kept and not field.get("form_evidence") and decision.get("form_evidence"):
+            field = {**field, "label": field.get("label") or decision.get("label"),
+                     "kind": field.get("kind") or "data", "disposition": "missing",
+                     "form_evidence": _evidence(data, cid, decision["form_evidence"])}
+        fields.append(field)
+    return {**audit, "fields": fields}

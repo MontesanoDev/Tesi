@@ -629,6 +629,9 @@ def selective_pool(data, pool):
         q["key"] not in requested, not q.get("retry"),
         -max(q.get("documented", 0), unlocks(q)), not q.get("documented_alternatives"),
         -q.get("impact", 0)))[:1]
+    if not chosen:
+        # ADR-23: nothing more unlocks data, but open USER topics are asked before the export.
+        chosen = coverage_questions(data, pool)
     return [current_identity_scope(data, q) for q in chosen]
 
 
@@ -801,3 +804,256 @@ def reconcile_identity(data, audit):
                          disposition="review", superseded_identity_proposal=previous)
             field.pop("source_reuse", None)
     return audit
+
+
+# ---------------------------------------------------------------------------------------------
+# v6 (dialogue_coverage_revision): coverage of USER topics, branch = choice, per-entity receipts.
+# ---------------------------------------------------------------------------------------------
+
+def _form_position(data):
+    order, position = {}, {}
+    for block in (data.get("catalog") or {}).get("blocks", []):
+        for paragraph in block.get("paragraphs", []):
+            order.setdefault(paragraph["id"], len(order))
+        for table in block.get("tables", []):
+            for row in table.get("rows", []):
+                for cell in row:
+                    for pid in cell.get("paragraph_ids", []):
+                        order.setdefault(pid, len(order))
+    for cid, candidate in ((data.get("catalog") or {}).get("candidates") or {}).items():
+        position[cid] = order.get(candidate.get("context_id"), len(order))
+    return position
+
+
+def user_topic(data, q):
+    """The USER topic of a question still open, or None: place and date, a declaration to
+    confirm, a designation, a choice (ADR-23). A value the SOURCE should give is not a topic."""
+    from app import compilation_place_date as place_date
+
+    if q.get("kind") == "decision":
+        return ("decision", q.get("decision_type") or q["key"])
+    if q.get("kind") == "choice":
+        return ("choice", q["key"])
+    if q.get("authorization"):
+        return ("authorization", q["key"])
+    if q.get("kind") == "value" and set(q.get("field_ids", [])) & set(
+            place_date.target_fields(data)):
+        return ("place_date",)
+    return None
+
+
+def coverage_questions(data, pool, limit=3):
+    """ADR-23: before the export offer every open USER topic is asked, in FORM order; questions
+    on the same topic go in one turn. A deferral or an answer closes the topic (question_pool
+    no longer returns it); a question left unanswered comes back."""
+    from app.compilation_profile import coverage
+
+    if not coverage(data):
+        return []
+    position = _form_position(data)
+    topics = sorted((q for q in pool if user_topic(data, q)), key=lambda q: min(
+        [position.get(cid, 10**6) for cid in q.get("field_ids", [])] or [10**6]))
+    if not topics:
+        return []
+    first = user_topic(data, topics[0])
+    return [q for q in topics if user_topic(data, q) == first][:limit]
+
+
+def _designated(data):
+    """Signatory groups whose FORM-owned name has a guarded USER value, by name destination."""
+    from app.compilation_source_reuse import _selection, _signatory_groups
+
+    result = {}
+    for group in _signatory_groups(data):
+        selection = _selection(data, group["name_id"])
+        if selection:
+            result[group["name_id"]] = (group, selection[1])
+    return result
+
+
+def imply_entity_receipts(data):
+    """ADR-24: one confirmation per entity of a clause, not one per field.
+
+    A condition whose governed fields all belong, in the same FORM clause, to the person the USER
+    designated (the signatory's data) or to the company of a branch the USER confirmed, follows
+    those USER receipts: own proof recomputed by the backend, `implied_by` naming its origin,
+    withdrawn with them at the next turn. Any other field keeps the question.
+    Returns the FORM clauses newly covered.
+    """
+    from app.compilation_profile import coverage
+
+    if not coverage(data) or data.get("dialogue_state_revision") != 1:
+        return []
+    from app.compilation_scope_review import proof, target, valid_receipt
+    from app.compilation_source_reuse import pending_signatory_conditions
+
+    audit = data.get("audit") or {}
+    conditions = audit.get("conditions", {})
+    answers = (data.get("dialogue") or {}).setdefault("answers", {})
+    fields = {f["candidate_id"]: f for f in audit.get("fields", [])}
+    designated = _designated(data)
+    companies = set()
+    for key, item in conditions.items():
+        receipt = answers.get("condition:" + key, {})
+        covered = receipt.get("affected_fields") or []
+        if (item.get("aspect") in {"participation", "representation", "legal_type"} and covered
+                and receipt.get("applies") is True and not receipt.get("implied_by")
+                and valid_receipt(data, "condition:" + key, receipt, covered[0])):
+            companies |= {c for c in (_company_of(audit, fields.get(cid, {})) for cid in covered)
+                          if c}
+    postponed, shown = pending_signatory_conditions(data), []
+    for key, item in conditions.items():
+        slot = "condition:" + key
+        if (slot in answers or key in postponed or item.get("result", "unknown") != "unknown"
+                or item.get("validation_errors") or not item.get("form_evidence")):
+            continue
+        ids = [cid for cid, f in fields.items() if key in f.get("conditions", [])
+               and not any(answers.get("condition:" + c, {}).get("applies") is False
+                           for c in f.get("conditions", []))]
+        paragraph = item["form_evidence"].get("paragraph_id")
+        owner = None
+        for name_id, (group, receipt) in designated.items():
+            clause = {p["id"] for p in group.get("proofs", [])}
+            members = set(group["targets"]) | {name_id}
+            if paragraph in clause and ids and all(
+                    cid in members or _company_of(audit, fields.get(cid, {})) in companies
+                    for cid in ids) and set(ids) & members:
+                owner = ("field:" + name_id, receipt)
+                break
+        if owner is None:
+            continue
+        receipt = {"action": "CONDITION_TRUE", "applies": True, "provenance": "USER",
+                   "user_quote": owner[1].get("user_quote", ""),
+                   "label": item.get("reason") or item["form_evidence"]["quote"],
+                   "form_clause": item["form_evidence"]["quote"],
+                   "ambiguity_check": owner[1].get("ambiguity_check"),
+                   "implied_by": owner[0], "affected_fields": ids}
+        receipt["scope_validation"] = proof(target(data, slot, ids), receipt)
+        answers[slot] = receipt
+        shown.append(item["form_evidence"]["quote"])
+    return shown
+
+
+def imply_branch_choices(data):
+    """ADR-25: a confirmed branch that is exactly one option of a single-choice group is that
+    choice, so the option is not asked again. Declarations of the branch still need their own
+    explicit assent (ADR-12): only the option box is chosen. Recomputed at every turn.
+    Returns the option labels newly chosen."""
+    from app.compilation_profile import coverage
+
+    if not coverage(data):
+        return []
+    from app.compilation_scope_review import scope_receipt
+
+    audit = data.get("audit") or {}
+    dialogue = data.setdefault("dialogue", {})
+    answers = dialogue.setdefault("answers", {})
+    users = dialogue.setdefault("user_values", {})
+    for key in [k for k, r in answers.items() if k.startswith("choice:") and r.get("implied_by")]:
+        del answers[key]
+    for cid in [c for c, v in users.items() if v.get("implied_by") and v.get("choice_group_id")]:
+        del users[cid]
+    confirmed = {k.removeprefix("condition:") for k, r in answers.items()
+                 if k.startswith("condition:") and r.get("applies") is True
+                 and r.get("provenance") == "USER" and not r.get("implied_by")}
+    fields = {f["candidate_id"]: f for f in audit.get("fields", [])}
+    shown = []
+    for gid, group in audit.get("choice_groups", {}).items():
+        options = list(group.get("options", {}))
+        if (group.get("validation") != "GROUNDED_GROUP" or "choice:" + gid in answers
+                or not (group.get("origin") == "FORM_capacity_choice"
+                        or group.get("selection") == "single")
+                or any(users.get(cid, {}).get("choice_group_id") == gid for cid in options)):
+            continue
+        shared = set(group.get("conditions", []))
+        own = {cid: set(group.get("applicable", {}).get(cid) or [
+            c for c in fields.get(cid, {}).get("conditions", []) if c not in shared])
+            for cid in options}
+        matching = [cid for cid in options if own[cid] & confirmed]
+        if len(matching) != 1:
+            continue
+        cid = matching[0]
+        origin = "condition:" + sorted(own[cid] & confirmed)[0]
+        source = answers[origin]
+        index = options.index(cid) + 1
+        record = {"action": "VALUE", "user_quote": source.get("user_quote", ""),
+                  "provenance": "USER", "label": group.get("label", ""), "value": str(index),
+                  "selected_options": [index], "implied_by": origin,
+                  "ambiguity_check": source.get("ambiguity_check")}
+        record.update(scope_receipt(data, "choice:" + gid, options, record))
+        answers["choice:" + gid] = record
+        users[cid] = {"value": True, "provenance": "USER", "label": group["options"][cid]["label"],
+                      "user_quote": record["user_quote"], "choice_group_id": gid,
+                      "implied_by": origin}
+        shown.append(group["options"][cid]["label"])
+    return shown
+
+
+_DECLARATION = re.compile(r"\b(?:dichiar\w*|attest\w*|impegn\w*|consens\w*|acconsent\w*|"
+                          r"autorizz\w*|accett\w*|allega\w*|certific\w*)\b", re.I)
+
+
+def imply_option_identity(data):
+    """ADR-25 (g): the USER choice of an option authorizes the identifying data attached to that
+    option (its name, tax data, seat, the persons it names), never its declarations.
+
+    A model condition anchored between the chosen option and the next option of its group, on a
+    paragraph without boxes or declaring verbs, whose governed destinations are all text slots
+    of that region, follows the choice receipt (`implied_by`). A declaration, a box or a datum
+    outside the region keeps its own question (ADR-12).
+    """
+    from app.compilation_profile import coverage
+
+    if not coverage(data):
+        return []
+    from app.compilation_scope_review import proof, target
+
+    audit = data.get("audit") or {}
+    catalog = data.get("catalog") or {}
+    candidates = catalog.get("candidates") or {}
+    paragraphs = [p for b in catalog.get("blocks", []) for p in b.get("paragraphs", [])]
+    order = {p["id"]: i for i, p in enumerate(paragraphs)}
+    answers = (data.get("dialogue") or {}).setdefault("answers", {})
+    fields = {f["candidate_id"]: f for f in audit.get("fields", [])}
+    shown = []
+    for gid, group in audit.get("choice_groups", {}).items():
+        receipt = answers.get("choice:" + gid, {})
+        options = list(group.get("options", {}))
+        chosen = receipt.get("selected_options") or []
+        if (receipt.get("action") != "VALUE" or receipt.get("provenance") != "USER"
+                or len(chosen) != 1 or not 1 <= chosen[0] <= len(options)):
+            continue
+        anchors = sorted(order.get(candidates.get(cid, {}).get("context_id"), -1)
+                         for cid in options)
+        start = order.get(candidates.get(options[chosen[0] - 1], {}).get("context_id"), -1)
+        following = [i for i in anchors if i > start]
+        end = following[0] if following else min(start + 25, len(paragraphs))
+        if start < 0:
+            continue
+        region = {paragraphs[i]["id"] for i in range(start + 1, end)}
+        for key, item in audit.get("conditions", {}).items():
+            slot = "condition:" + key
+            anchor = (item.get("form_evidence") or {}).get("paragraph_id")
+            if (slot in answers or anchor not in region or item.get("validation_errors")
+                    or item.get("result", "unknown") != "unknown"):
+                continue
+            paragraph = paragraphs[order[anchor]]
+            if paragraph.get("controls") or _DECLARATION.search(paragraph.get("text", "")):
+                continue
+            ids = [cid for cid, f in fields.items() if key in f.get("conditions", [])
+                   and not any(answers.get("condition:" + c, {}).get("applies") is False
+                               for c in f.get("conditions", []))]
+            if not ids or any(candidates.get(cid, {}).get("type") != "text"
+                              or candidates.get(cid, {}).get("context_id") not in region
+                              for cid in ids):
+                continue
+            implied = {"action": "CONDITION_TRUE", "applies": True, "provenance": "USER",
+                       "user_quote": receipt.get("user_quote", ""),
+                       "label": item.get("reason") or item["form_evidence"]["quote"],
+                       "form_clause": item["form_evidence"]["quote"],
+                       "ambiguity_check": receipt.get("ambiguity_check"),
+                       "implied_by": "choice:" + gid, "affected_fields": ids}
+            implied["scope_validation"] = proof(target(data, slot, ids), implied)
+            answers[slot] = implied
+            shown.append(item["form_evidence"]["quote"])
+    return shown

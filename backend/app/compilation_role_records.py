@@ -201,19 +201,31 @@ def _property(value):
 
 # Typed SOURCE columns, not role/qualification equivalences or fixture values.
 _COLUMNS = {
-    "nome": {"persona", "nomeecognome", "nominativo"},
+    "nome": {"nome", "persona", "nomeecognome", "nominativo"},
     "qualificaprofessionale": {"qualificaprofessionale"},
     "ordineprofessionale": {"albo", "ordineprofessionale"},
     "sezione": {"sezione"},
     "provincia": {"provincia"},
     "iscrizionedal": {"iscrizionedal"},
     "numeroiscrizione": {"niscrizione", "numeroiscrizione"},
-    "codicefiscale": {"codicefiscale"},  # ADR-21: no column qualifier of one SOURCE format.
+    "codicefiscale": {"codicefiscale"},
 }
+# ADR-22: a column is typed by the personal-attribute vocabulary, with or without qualifiers
+# («Codice fiscale (verificato)», «N. iscrizione all'albo»), never by one SOURCE's wording.
+_CARD_COLUMNS = {"full": "nome", "qualification": "qualificaprofessionale",
+                 "order": "ordineprofessionale", "section": "sezione",
+                 "order_province": "provincia", "registration_date": "iscrizionedal",
+                 "number": "numeroiscrizione", "cf": "codicefiscale"}
+
+
+def _column(label):
+    from app.compilation_person_cards import attribute_of
+
+    return _CARD_COLUMNS.get(attribute_of(label)) or _property(label)
 
 
 def _cells(record):
-    columns = [_property(c) for c in record["header"].strip("|").split("|")]
+    columns = [_column(c) for c in record["header"].strip("|").split("|")]
     if len(columns) != len(set(columns)):
         return {}
     return dict(zip(columns, [c.strip() for c in record["row"].strip("|").split("|")]))
@@ -305,23 +317,26 @@ def _identity(record):
             keys[key] = next(iter(values)) if len(values) == 1 else "!conflict" if values else ""
         return keys
     text = record["record"]
-    patterns = {
-        # ADR-21: no qualifier of one SOURCE format («dimostrativo», «simulato») in the labels.
-        "cf": r"codice fiscale(?: personale)?",
-        "order": r"(?:ordine professionale|albo)",
-        "number": r"(?:numero(?: di)? iscrizione(?: professionale)?|n\. iscrizione)",
-    }
-    patterns = {key: r"^\s*-?\s*" + label + r"\s*:\s*(.+?)\.?\s*$"
-                for key, label in patterns.items()}
     if record["format"] == "named_person_line":
         patterns = {
-            "cf": r"\bcodice fiscale(?: personale)?\s*:?\s*([a-z0-9]{16})\b",
+            "cf": r"\b(?:codice fiscale|c\.\s?f\.)(?:\s+[^\W\d_]+){0,3}\s*:?\s*([a-z0-9]{16})\b",
             "order": r"\b(ordine (?:degli|dei|delle|di)\s+[^,;.\n]+)",
             "number": r"\b(?:numero|n\.)\s+(\d[a-z0-9/-]*)\b",
         }
+        found = {key: re.findall(pattern, text, re.M | re.I) for key, pattern in patterns.items()}
+    else:
+        # ADR-22: a labelled line typed by the personal-attribute vocabulary, with or without
+        # qualifiers after the attribute («Codice fiscale personale (provvisorio): …»).
+        from app.compilation_person_cards import _labelled, attribute_of, clean_value
+
+        found = {"cf": [], "order": [], "number": []}
+        for line in text.splitlines():
+            pair = _labelled(line)
+            key = attribute_of(pair[0]) if pair else None
+            if key in found and (value := clean_value(key, pair[1])):
+                found[key].append(value)
     keys = {}
-    for key, pattern in patterns.items():
-        values = re.findall(pattern, text, re.M | re.I)
+    for key, values in found.items():
         values = {_text(v) for v in values if not _uncertain(v)}
         # Multiple distinct assertions in a single record are a conflict too.
         keys[key] = next(iter(values)) if len(values) == 1 else "!conflict" if values else ""
@@ -333,7 +348,11 @@ def _record_certain(record):
     # labelled missing-value line, never a negated/revoked role or cropped prose.
     text = re.sub(r"(?mi)^\s*-\s*(?!ruolo\b|carica\b|incarico\b)[^:\n]+:\s*"
                   r"non (?:disponibil[ei]|documentat[oi])\.?\s*$", "", record["record"])
-    # ADR-21: a negation is never rewritten into an assertion for one SOURCE wording.
+    # ADR-22: a sentence denying an equivalence or an implication («non equivale a», «non
+    # comporta») limits an inference and does not deny the role; any other negation still vetoes.
+    from app.compilation_person_cards import _NON_EQUIVALENCE
+
+    text = "\n".join(_NON_EQUIVALENCE.sub("limita", _text(line)) for line in text.splitlines())
     return not _uncertain(text)
 
 
