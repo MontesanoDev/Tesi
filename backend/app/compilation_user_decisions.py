@@ -46,7 +46,7 @@ def decision_questions(data, reserved_ids=()):
     reserved = set(reserved_ids)
     pool = []
 
-    def available(cid):
+    def available(cid, clause=()):
         field = fields.get(cid, {})
         if (cid in reserved or cid in users or "field:" + cid in answers
                 or cid not in data["writable_ids"] or not field
@@ -57,13 +57,15 @@ def decision_questions(data, reserved_ids=()):
             return False
         return all(data["audit"].get("conditions", {}).get(c, {}).get("result") == "true"
                    or answers.get("condition:" + c, {}).get("applies") is True
+                   or c in clause  # v6: the decision's own clause, answered by the decision
                    for c in field.get("conditions", [])) and not any(
             data["audit"].get("conditions", {}).get(c, {}).get("result") == "false"
             or answers.get("condition:" + c, {}).get("applies") is False
             for c in field.get("conditions", []))
 
     def append(kind, label, ids, proofs, question, options=()):
-        remaining = [cid for cid in ids if available(cid)]
+        clause = clause_conditions(data, proofs)
+        remaining = [cid for cid in ids if available(cid, clause)]
         material = [catalog.get("template_sha256"), kind, ids, proofs]
         key = "decision:" + hashlib.sha256(json.dumps(
             material, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:24]
@@ -218,6 +220,20 @@ _DESIGNATING = re.compile(r"(?:indic|design|nomin|incaric|propong|scelg|individu
                           re.I)
 
 
+def covering_span(message, quote):
+    """The literal stretch of the USER message that holds, in order, every sentence of a
+    quote stitched from whole sentences; None if any sentence is not in the message."""
+    sentences = [x for x in re.split(r"(?<=[.;!?])\s+", (quote or "").strip()) if x]
+    begin = position = None
+    for sentence in sentences:
+        found = message.find(sentence, position or 0)
+        if found < 0:
+            return None
+        begin = found if begin is None else begin
+        position = found + len(sentence)
+    return message[begin:position] if len(sentences) > 1 else None
+
+
 def _designating_part(value):
     """The sentences that name the designated persons: from the first one naming a person,
     up to a sentence that names nobody new (another designation, a remark, a confirmation)."""
@@ -285,6 +301,49 @@ def box_assent(quote, message, *, alone):
     return None
 
 
+def clause_conditions(data, proofs):
+    """v6: open MODEL conditions anchored on the FORM clause of a decision. They state the
+    decision's own clause («in case of …, the persons are:»), so the decision's answer
+    settles them; they never hold its question. Empty on earlier profiles."""
+    from app.compilation_profile import coverage
+
+    if not coverage(data):
+        return set()
+    anchors = {p.get("paragraph_id") for p in proofs or []} - {None}
+    answers = (data.get("dialogue") or {}).get("answers", {})
+    return {key for key, item in (data.get("audit") or {}).get("conditions", {}).items()
+            if (item.get("form_evidence") or {}).get("paragraph_id") in anchors
+            and item.get("result") not in {"true", "false"}
+            and "condition:" + key not in answers}
+
+
+def imply_clause(data, slot, record):
+    """The written decision confirms its own clause: a CONDITION_TRUE receipt implied by it
+    (`implied_by`), for the fields that clause governs. Returns the conditions confirmed."""
+    from app.compilation_scope_review import proof, target
+
+    answers = data["dialogue"].setdefault("answers", {})
+    fields = data["audit"]["fields"]
+    implied = []
+    for key in sorted(clause_conditions(data, slot.get("form_evidence"))):
+        item = data["audit"]["conditions"][key]
+        ids = [f["candidate_id"] for f in fields if key in f.get("conditions", [])
+               and not any(answers.get("condition:" + c, {}).get("applies") is False
+                           for c in f.get("conditions", []))]
+        if not ids:
+            continue
+        receipt = {"action": "CONDITION_TRUE", "applies": True, "provenance": "USER",
+                   "user_quote": record["user_quote"],
+                   "label": item.get("reason") or item["form_evidence"]["quote"],
+                   "form_clause": item["form_evidence"]["quote"],
+                   "ambiguity_check": record.get("ambiguity_check"),
+                   "implied_by": record["key"], "affected_fields": ids}
+        receipt["scope_validation"] = proof(target(data, "condition:" + key, ids), receipt)
+        answers["condition:" + key] = receipt
+        implied.append(key)
+    return implied
+
+
 def write_decision(data, slot, record, layout, message, *, alone):
     """ADR-26 (v6): the USER answer to a designation or attestation is written.
 
@@ -308,6 +367,8 @@ def write_decision(data, slot, record, layout, message, *, alone):
     if assent:
         values.update(dict.fromkeys(boxes, True))
     dialogue = data["dialogue"]
+    if values:
+        imply_clause(data, slot, record)  # before the field receipts, which see it
     written = {}
     for cid, value in values.items():
         field = decision_field(data, cid, slot)

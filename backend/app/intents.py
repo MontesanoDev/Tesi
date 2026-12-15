@@ -882,6 +882,12 @@ async def plan_chat_turn(
                     replies = kept
                     routed_quotes = [str(r["user_quote"]) for r in replies if isinstance(r, dict)
                                      and r.get("user_quote")][:8]
+                if isinstance(data, dict) and isinstance(data.get("replies"), list):
+                    from app.compilation_conversation import merge_decision_assent
+
+                    # v6: before the duplicate-slot filter, as the router may split them.
+                    data = {**data, "replies": merge_decision_assent(compilation,
+                                                                     data["replies"])}
                 proposed = canonical_turn_plan(parse_turn_plan(data, allowed_slots), compilation)
                 from app.compilation_conversation import state_revision, without_target_numbers
 

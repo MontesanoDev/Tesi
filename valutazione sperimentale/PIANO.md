@@ -5,6 +5,24 @@ conferma esplicita, una fase alla volta.
 
 ## 1. Casi di sviluppo e casi di test
 
+**Divisione aggiornata il 15 dicembre 2026** (decisione dell'utente). Sostituisce la tabella
+del 14 dicembre più sotto, che resta solo come storia.
+
+| Ruolo | Casi | Uso |
+|---|---|---|
+| Sviluppo | i sei casi attuali: CRAA, Bella, Cesano, Trapani, Minervino, Catanzaro | diagnosi e correzioni del motore, a partire dai risultati di run ripetute |
+| Validazione | un modulo sintetico e una seconda azienda (arriveranno più avanti) | vedere se le regole generalizzano; **non** si correggono le regole caso per caso |
+| Test | moduli di enti terzi | misura unica su `v6-finale`, il 18 gennaio 2027 |
+
+- Da `v6` in avanti non si fanno più prove dal vivo su Minervino. Nessuna regola nuova può
+  nascere da una singola prova: ogni modifica parte dai risultati di run ripetute.
+- Prossimo passo, solo dopo la conferma dell'utente: run di sviluppo v4 contro v6, 5 per caso,
+  una alla volta.
+- Le regole per i casi di test elencate sotto valgono ora per i moduli di enti terzi. Il set
+  alla cieca lo prepara un'altra persona e non passa da Claude.
+
+Tabella del 14 dicembre (superata):
+
 | Ruolo | Casi | Campi nel gold | Uso |
 |---|---|---|---|
 | Sviluppo | CRAA, Bella, Cesano, Trapani | 51, 67, 88, 115 | diagnosi, correzioni del motore, scelta della configurazione |

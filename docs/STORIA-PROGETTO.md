@@ -266,6 +266,7 @@ successiva a quella del lavoro.
 | 8 – 11 nov | Branch di salvataggio; promozione R3 e R3.1 (11 nov) |
 | 9 – 14 dic | Visualizzatore dello storico (9 dic); prove con il server dell'università; benchmark gold a sei casi, laboratorio via API, 28 run, errata V1.1 delle equivalenze, analisi e piano (11–14 dic) |
 | 14 dic | Congelamento del motore misurato (tag `v4-misurato`); decisioni ADR-17…ADR-21 e branch `v5-generico` (tag `v5-generico`) |
+| 15 dic | Branch `v6` (tag `v6`): schede persona, ruoli alla data, copertura del dialogo, designazioni scritte, narratore compatto (ADR-22…ADR-27); Fase 5 in pausa |
 
 ### 4.2 Versioni del motore di compilazione
 
@@ -282,7 +283,8 @@ successiva a quella del lavoro.
 | `sezioni-2026-10-30` | 30 ott | Recupero mirato, clausole identificabili, sospensioni con causa |
 | `sezioni-2026-11-05` | 5 nov | Profilo della serie v4 |
 | Modifiche dell'11 dic | 11 dic | Puntini come segnaposto, registro iniziale con ragionamento, seconda lettura della richiesta; committate il 14 dic con il tag `v4-misurato` |
-| `sezioni-2026-12-14` | 14 dic | Profilo attuale (branch `v5-generico`): scelte e nome del firmatario dal registro, luogo e data, soggetto dalla clausola, regole specifiche rimosse (ADR-17…ADR-21) |
+| `sezioni-2026-12-14` | 14 dic | Profilo del branch `v5-generico`: scelte e nome del firmatario dal registro, luogo e data, soggetto dalla clausola, regole specifiche rimosse (ADR-17…ADR-21) |
+| `sezioni-2026-12-15` | 15 dic | Profilo attuale (branch `v6`, flag `dialogue_coverage_revision`): ADR-22…ADR-27 |
 
 **Versioni dell'app:** R2 (31 ottobre), R3 e R3.1 (11 novembre). Non è verificato che R3.1
 coincida con il codice del working tree valutato l'11 dicembre.
@@ -831,6 +833,128 @@ Regole generalizzate:
     - nel vecchio percorso per campi, una condizione sull'operatore non si estende più alle
       altre sezioni.
 - **Stato:** in vigore dal 14 dicembre 2026.
+
+### ADR-22. Schede persona dalle fonti
+
+- **Data:** 15 dicembre 2026 (serie v6, profilo `sezioni-2026-12-15`).
+- **Contesto:** dopo l'ADR-21 i dati personali del firmatario e del direttore tecnico non
+  venivano più ripresi dalle fonti: le regole tolte leggevano un solo formato.
+- **Decisione:**
+  - un blocco delle fonti che nomina una persona e ne elenca gli attributi produce fatti
+    attribuiti a quella persona (`compilation_person_cards.cards`, `person`, `people`);
+  - formati riconosciuti: sezione con titolo o con «Etichetta: Nome Cognome», righe
+    etichettate, elenchi puntati, tabelle con riga d'intestazione, prosa
+    («Nome, nato a … il …, C.F. …»), con o senza qualificativi nelle etichette;
+  - attributi: luogo e data di nascita, codice fiscale, residenza (comune, provincia,
+    indirizzo), qualifica, albo/ordine, sezione, provincia, data e numero d'iscrizione;
+  - il valore resta una citazione letterale della fonte; un fatto del modello rifiutato si
+    recupera solo se la scheda della stessa persona contiene lo stesso valore
+    (`compilation_source_reuse._card_fact`), e la nuova citazione passa il validatore comune;
+  - omonimi: due schede con lo stesso nome e attributi discordi non producono fatti.
+- **Conseguenze:** i dati di nascita, residenza e codice fiscale tornano su qualunque formato
+  di fonte con una persona nominata. Una scheda senza nome resta inutilizzata.
+- **Stato:** in vigore dal profilo `sezioni-2026-12-15`.
+
+### ADR-23. Copertura del dialogo prima dell'export
+
+- **Data:** 15 dicembre 2026.
+- **Contesto:** nella prova manuale v5 luogo e data, dichiarazioni ed esecutori non venivano
+  mai chiesti: `selective_pool` teneva solo le domande «utili» e, con la selezione vuota,
+  il narratore offriva l'export.
+- **Decisione:**
+  - prima dell'offerta di export si pongono tutti gli argomenti USER ancora aperti del modulo
+    (`compilation_conversation.user_topic`, `coverage_questions`): luogo e data,
+    dichiarazioni, designazioni, scelte, autorizzazioni;
+  - ordine del modulo (`_form_position`, celle di tabella comprese); le domande dello stesso
+    argomento vanno nello stesso turno, al massimo tre;
+  - una risposta o un rinvio chiudono l'argomento; una domanda senza risposta torna;
+  - una condizione del modello ancorata alla stessa clausola di una decisione è quella
+    clausola: non nasconde la domanda e la risposta la conferma (`clause_conditions`,
+    `imply_clause`, ricevuta con `implied_by`).
+- **Conseguenze:** l'utente può sempre rinviare, ma ogni argomento viene chiesto.
+- **Stato:** in vigore dal profilo `sezioni-2026-12-15`.
+
+### ADR-24. Una conferma per entità e clausola
+
+- **Data:** 15 dicembre 2026.
+- **Decisione:** la conferma di una condizione vale per tutti i campi della stessa entità
+  nella stessa clausola (`imply_entity_receipts`), non campo per campo. Ogni ricevuta
+  derivata cita la ricevuta che l'ha prodotta e passa la verifica d'ambito. Una conferma
+  della clausola data per un solo campo (il nome del firmatario detto insieme alla
+  conferma) si estende agli altri campi della stessa persona nella clausola; la ricevuta
+  originale resta nella nuova (`extends`). Conta la clausola dei campi, non il paragrafo a
+  cui il modello ha ancorato la condizione: se tutti i campi con un valore sono della persona
+  designata, la conferma li copre; i campi senza nulla da scrivere restano fuori. Ogni
+  conferma implicita si annuncia una sola volta.
+- **Conseguenze:** meno domande ripetute sulla stessa società o persona. Una clausola diversa
+  resta una domanda separata.
+- **Stato:** in vigore dal profilo `sezioni-2026-12-15`.
+
+### ADR-25. Conferma di ramo come scelta; identità dell'opzione scelta
+
+- **Data:** 15 dicembre 2026.
+- **Decisione:**
+  - se un ramo confermato corrisponde a una sola opzione di un gruppo a scelta singola, la
+    conferma vale anche come scelta (`imply_branch_choices`); si annuncia una sola volta;
+  - le dichiarazioni del ramo restano soggette all'ADR-12;
+  - la scelta autorizza i campi identificativi attaccati all'opzione (per esempio la
+    denominazione): una condizione ancorata fra l'opzione scelta e la successiva, su un
+    paragrafo senza caselle né verbi dichiarativi, che governa solo campi di testo di quella
+    regione, riceve una ricevuta `implied_by "choice:…"` (`imply_option_identity`);
+  - l'opzione è dimostrata dalla struttura del modulo (regione letterale «in qualità di» con
+    una casella per opzione), qualunque sia l'aspetto che il modello ha dato alla condizione.
+- **Conseguenze:** niente doppia domanda ramo/opzione; una dichiarazione nella regione non
+  passa mai da qui.
+- **Stato:** in vigore dal profilo `sezioni-2026-12-15`.
+
+### ADR-26. Designazioni e dichiarazioni confermate si scrivono
+
+- **Data:** 15 dicembre 2026.
+- **Decisione:**
+  - la risposta dell'utente a una designazione si scrive sulle righe vuote della clausola,
+    con porzioni letterali della risposta (`compilation_user_decisions.designation_values`):
+    più persone per riga se le righe sono meno delle persone, nessun verbo designante, solo
+    le frasi che nominano persone nuove;
+  - la casella di una dichiarazione si barra solo con un assenso esplicito a quella
+    dichiarazione (`box_assent`), mai da nomi, fonti o rami;
+  - ogni valore ha la sua ricevuta (`origin: decision`) e passa gli stessi controlli di
+    export dei valori USER; una casella isolata barrata così arriva all'export
+    (`materialize_choices`, `blocked_fields`);
+  - un valore uguale ridetto nello stesso messaggio non sostituisce la ricevuta della
+    decisione; una citazione cucita da frasi intere del messaggio vale come il tratto
+    letterale che le contiene (`covering_span`), dopo la verifica della guardia sulla
+    citazione originale; una designazione riassunta dal router con parole sue si rilegge
+    dalla citazione letterale dell'utente.
+- **Conseguenze:** esecutori e dichiarazioni tornano nella bozza. Il testo è quello dettato
+  dall'utente, non riformattato.
+- **Stato:** in vigore dal profilo `sezioni-2026-12-15`.
+
+### ADR-27. Ruoli alla data di riferimento; narratore compatto e guardia
+
+- **Data:** 15 dicembre 2026.
+- **Decisione:**
+  - ruoli: un'etichetta del modulo che contiene un ruolo del settore (vocabolario di dominio,
+    D.Lgs. 36/2023: legale rappresentante, amministratore, direttore tecnico, responsabile
+    della progettazione, socio, procuratore…) si collega alla persona che nelle fonti ha quel
+    ruolo valido alla data di riferimento (`holders`, `role_valid`, `role_holder_pass`);
+  - validità temporale generica: date di inizio e fine (anche solo l'anno); un ruolo cessato
+    non vale; un campo con il ruolo non valido alla data è respinto; sostituisce in forma
+    generica `compilation_temporal_hold`;
+  - carica: «in qualità di» e campi simili si riempiono con il ruolo del firmatario valido
+    alla data; se l'utente nomina la carica e il valore delle fonti la contiene, vale la
+    carica nominata;
+  - narratore (`compact_message`): una riga su cosa ho trovato con i nomi chiave, domande
+    chiuse con le opzioni concrete e la conseguenza, una riga su cosa resta, l'uscita «bozza
+    parziale»; al massimo sei righe; le note interne vanno nel report;
+  - una riga del modulo con spazi da riempire è un'etichetta, non una clausola: la domanda
+    nomina i campi che scriverebbe;
+  - guardia: a una domanda chiusa, «sì», «confermo» o un sì con una precisazione coerente
+    con i campi della domanda si accettano (`closed_assent`); il confronto si fa con i campi
+    della domanda, non con l'etichetta del paragrafo; il solo valore come intero messaggio
+    risponde all'unica domanda di valore; chi firma è il sottoscrittore.
+- **Conseguenze:** messaggi più brevi e una domanda per argomento. Il modello può ancora
+  strutturare le condizioni in modi diversi fra un'esecuzione e l'altra.
+- **Stato:** in vigore dal profilo `sezioni-2026-12-15`.
 
 ### Decisioni minori
 

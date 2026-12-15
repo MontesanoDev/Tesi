@@ -1010,7 +1010,9 @@ async def answer_with_rest(project_id, conversation_id, decision, session, messa
     text, command = await handle_group_decision(
         project_id, conversation_id, decision.model_copy(update={"ignored_quotes": []}), session,
         message, expected_version)
-    rest = unrouted_sentences(message, decision.routed_quotes)
+    from app.compilation_profile import coverage
+
+    rest = unrouted_sentences(message, decision.routed_quotes, stitched=coverage(data))
     if not rest:
         return text, command
     tail = " ".join(rest)

@@ -91,11 +91,15 @@ def _capacity_trigger(data, key, condition, receipt):
     shown = receipt
     if data.get("conversation_turn_revision") == 1 and receipt.get("scope_validation"):
         shown = {"question": "direct_instruction", **{k: v for k, v in receipt.items() if v}}
+    from app.compilation_profile import coverage
+
+    # v6: the MODEL's aspect label is not needed when the FORM itself proves the option (its
+    # only box lies in a literal capacity region, checked below by _capacity_region).
     if not enabled(data) or not _accepted(condition, shown) or condition.get("aspect") not in {
         "legal_type",
         "participation",
         "representation",
-    }:
+    } and not coverage(data):
         return None
     catalog = data["catalog"]
     matches = [

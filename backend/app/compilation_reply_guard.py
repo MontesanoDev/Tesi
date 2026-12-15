@@ -289,6 +289,8 @@ Domande chiuse di conferma: «sì», «confermo» o un «sì» seguito da una pr
 coerente con i campi citati nella question sono SUPPORTED per quello slot. Confronta la
 precisazione con i campi e i valori della question effettivamente posta, non con
 l'etichetta del paragrafo del modulo vicino.
+Chi firma la domanda ne è il sottoscrittore: «firma X» o «X firma» indica il nome del
+sottoscrittore/firmatario richiesto dal modulo.
 """
 
 

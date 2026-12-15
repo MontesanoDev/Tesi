@@ -354,6 +354,20 @@ def materialize_choices(data, source_ids, user_ids):
                                     "choice_group_id": key,
                                     "provenance": "USER" if positive in user_ids else "SOURCE"})
     if not chosen.keys() <= values.keys():
+        from app.compilation_profile import coverage
+
+        dialogue = data.get("dialogue") or {}
+        for cid in chosen.keys() - values.keys():
+            # ADR-26: a lone declaration box ticked by the USER's explicit assent to it.
+            user = users.get(cid, {})
+            decision = dialogue.get("answers", {}).get(user.get("decision_key") or "", {})
+            if (coverage(data) and cid in user_ids and chosen[cid] is True
+                    and user.get("origin") == "decision" and user.get("assent_quote")
+                    and (decision.get("written_fields") or {}).get(cid) is True
+                    and not any(cid in g["options"]
+                                for g in data["audit"].get("choice_groups", {}).values())):
+                values[cid] = True
+    if not chosen.keys() <= values.keys():
         raise ValueError("Checkbox senza gruppo validato")
     return values, effects
 

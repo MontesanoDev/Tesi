@@ -478,6 +478,10 @@ def continuation_receipt(dialogue, *, newly_held=False):
     if implied := latest.get("implied_labels"):
         names = "; ".join(dict.fromkeys(f"«{short_form_text(text)}»" for text in implied))
         parts.append(f"La stessa conferma vale per {names}: riguarda la stessa società.")
+    if implied := latest.get("implied_entities"):
+        names = "; ".join(dict.fromkeys(f"«{short_form_text(text)}»" if not text.startswith(
+            "i dati di ") else text for text in implied))
+        parts.append(f"La conferma vale anche per {names}: stessa persona o società.")
     if implied := latest.get("implied_choices"):
         names = "; ".join(dict.fromkeys(f"«{short_form_text(text)}»" for text in implied))
         parts.append(f"Vale anche come scelta dell'opzione {names}.")
@@ -1798,7 +1802,10 @@ def compact_question(slot, text, compact):
                                           else "")
         clause = short_form_text(slot.get("condition"), 110)
         # The FORM clause is the reason of the question when it reads as a statement.
-        stated = (len(clause.split()) >= 4 and not re.search(
+        # A FORM line with blanks to fill is a label, not a clause: the question then names
+        # the fields it would write, not the line next to them.
+        blanks = re.search(r"_{3,}|\.{4,}|…{2,}|\[\[", str(slot.get("condition") or ""))
+        stated = (len(clause.split()) >= 4 and not blanks and not re.search(
             r"\b(?:di|del|della|dei|degli|a|al|in|per|con|da|e|o)$", clause, re.I))
         if listed and any("«" in label for label in labels) and stated:
             text = (f"Nel vostro caso vale «{clause}»? Sì: inserisco {listed}; no: restano "
@@ -2471,7 +2478,17 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
             if slot is None or reply.slot in duplicates:
                 errors.append(reply.slot)
                 continue
+            checked_reply = reply  # the reply as the guard verified it
             try:
+                if (compact_enabled(data) and slot.get("kind") == "decision"
+                        and not contains_span(message, reply.user_quote)):
+                    from app.compilation_user_decisions import covering_span
+
+                    # v6: whole sentences of the message, in order, quoted without the ones
+                    # between them: the literal stretch that holds them is the quote.
+                    if span := covering_span(message, reply.user_quote):
+                        reply = reply.model_copy(update={"user_quote": span, **(
+                            {"value": span} if reply.value == reply.user_quote else {})})
                 if not contains_span(message, reply.user_quote):
                     raise ValueError("Indicazione non presente nel messaggio USER")
                 if (not guarded and reply.action in {"VALUE", "CONDITION_TRUE", "CONDITION_FALSE"}
@@ -2491,9 +2508,13 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                         raise ValueError("Istruzione libera senza verifica indipendente")
 
                 if enabled(data) and reply.action in {"VALUE", "CONDITION_TRUE", "CONDITION_FALSE"}:
-                    scope = scope_receipt(data, slot["key"], slot["field_ids"], reply)
+                    scope = scope_receipt(data, slot["key"], slot["field_ids"], checked_reply)
                     if (scope_verifications or {}).get(reply.slot) != scope["scope_validation"]:
                         raise ValueError("Ambito FORM della risposta USER non verificato")
+                    if reply is not checked_reply:
+                        # v6: the guard checked the stitched quote; the receipt stores the
+                        # literal stretch that holds it, with its own backend proof.
+                        scope = scope_receipt(data, slot["key"], slot["field_ids"], reply)
                     record.update(scope)
                 if slot.get("question"):
                     record["question"] = slot["question"]
@@ -2514,6 +2535,13 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                     record["affected_fields"] = list(slot["field_ids"])
                     # Keep unresolved; this receipt records the actual scope, not a value.
                 elif slot["kind"] == "decision" and reply.action == "VALUE":
+                    if (compact_enabled(data) and slot.get("decision_type") == "designation"
+                            and reply.value and not contains_span(reply.user_quote, reply.value)
+                            and not reply.normalized_value and reply.selected_options is None):
+                        # v6: a designation reworded by the router is read again from the
+                        # USER's literal quote; only its literal spans reach the FORM (ADR-26).
+                        reply = reply.model_copy(update={"value": reply.user_quote})
+                        record["value_from_quote"] = True
                     if (not reply.value or not contains_span(reply.user_quote, reply.value)
                             or reply.normalized_value or reply.selected_options is not None
                             or alternatives(reply, reply.value)):
@@ -2602,6 +2630,13 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                     if complete and complete["result"] != "COMPLETE":
                         raise ValueError("Valore composto USER incompleto o senza prove SOURCE")
                     previous = user_values.get(cid)
+                    if (compact_enabled(data) and (previous or {}).get("origin") == "decision"
+                            and previous.get("value") == value):
+                        # v6: the same value again keeps the decision that wrote it (ADR-26).
+                        record["value"] = value
+                        accepted.append({k: v for k, v in record.items()
+                                         if k != "affected_fields"})
+                        continue
                     conversation.before_change(data, slot, reply, message)
                     user_values[cid] = {"value": value, "user_quote": reply.user_quote,
                                         "provenance": "USER", "label": field["label"],

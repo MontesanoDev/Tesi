@@ -360,16 +360,18 @@ def route_person_request(plan, compilation, message):
         "conferma: non ho modificato nulla.")}
 
 
-def unrouted_sentences(message, quotes):
+def unrouted_sentences(message, quotes, *, stitched=False):
     """Sentences of the message no reply quoted: what a turn with many intents may have dropped."""
     from app.compilation_chat import contains_span
 
+    # A quote stitched from several sentences (v6, router) is matched sentence by sentence.
+    parts = [*quotes, *(p for q in quotes if q and stitched for p in sentences(q))]
     rest = []
     for sentence in sentences(message):
         if len(sentence.split()) < 3 and not re.search(r"\d", sentence):
             continue  # «Grazie.», «Ok.»: nothing to route.
         if not any(q and (contains_span(sentence, q) or contains_span(q, sentence))
-                   for q in quotes):
+                   for q in parts):
             rest.append(sentence)
     return rest
 
@@ -893,6 +895,7 @@ def imply_entity_receipts(data):
 
     if not coverage(data) or data.get("dialogue_state_revision") != 1:
         return []
+    from app.compilation_global_dialogue import documented_proposal
     from app.compilation_scope_review import proof, target, valid_receipt
     from app.compilation_source_reuse import pending_signatory_conditions
 
@@ -913,14 +916,21 @@ def imply_entity_receipts(data):
     postponed, shown = pending_signatory_conditions(data), []
     for key, item in conditions.items():
         slot = "condition:" + key
-        if (slot in answers or key in postponed or item.get("result", "unknown") != "unknown"
-                or item.get("validation_errors") or not item.get("form_evidence")):
-            continue
         ids = [cid for cid, f in fields.items() if key in f.get("conditions", [])
                and not any(answers.get("condition:" + c, {}).get("applies") is False
                            for c in f.get("conditions", []))]
+        partial = answers.get(slot, {})
+        # The same clause confirmed for one of its fields only (the signatory's name answered
+        # with its condition) extends to the rest of that entity, like a new receipt would.
+        narrower = (partial.get("action") == "CONDITION_TRUE" and partial.get("applies") is True
+                    and partial.get("provenance") == "USER" and not partial.get("implied_by")
+                    and set(partial.get("affected_fields") or []) < set(ids))
+        if ((slot in answers and not narrower) or key in postponed
+                or item.get("result", "unknown") != "unknown"
+                or item.get("validation_errors") or not item.get("form_evidence")):
+            continue
         paragraph = item["form_evidence"].get("paragraph_id")
-        owner = None
+        owner = elsewhere = None
         for name_id, (group, receipt) in designated.items():
             clause = {p["id"] for p in group.get("proofs", [])}
             members = set(group["targets"]) | {name_id}
@@ -929,6 +939,16 @@ def imply_entity_receipts(data):
                     for cid in ids) and set(ids) & members:
                 owner = ("field:" + name_id, receipt)
                 break
+            # The MODEL anchored the condition elsewhere, but every field it would write is the
+            # designated person's, in that person's clause: the clause of the fields counts.
+            # Fields with nothing to write stay outside the receipt.
+            own = [cid for cid in ids if cid in members]
+            if (paragraph not in clause and own and not narrower
+                    and all(cid in members or not documented_proposal(fields.get(cid, {}))
+                            for cid in ids)):
+                owner, ids = ("field:" + name_id, receipt), own
+                elsewhere = receipt.get("value")
+                break
         if owner is None:
             continue
         receipt = {"action": "CONDITION_TRUE", "applies": True, "provenance": "USER",
@@ -936,10 +956,15 @@ def imply_entity_receipts(data):
                    "label": item.get("reason") or item["form_evidence"]["quote"],
                    "form_clause": item["form_evidence"]["quote"],
                    "ambiguity_check": owner[1].get("ambiguity_check"),
-                   "implied_by": owner[0], "affected_fields": ids}
+                   "implied_by": owner[0], "affected_fields": ids,
+                   **({"extends": deepcopy(partial)} if narrower else {})}
         receipt["scope_validation"] = proof(target(data, slot, ids), receipt)
         answers[slot] = receipt
-        shown.append(item["form_evidence"]["quote"])
+        shown.append(f"i dati di {elsewhere}" if elsewhere else item["form_evidence"]["quote"])
+    # Implied receipts are withdrawn and implied again at each turn: announced only once.
+    announced = data["dialogue"].setdefault("announced_implied_entities", [])
+    shown = [text for text in dict.fromkeys(shown) if text not in announced]
+    announced.extend(shown)
     return shown
 
 
@@ -1079,10 +1104,16 @@ def merge_decision_assent(compilation, replies):
     guard refuse both."""
     from app.compilation_profile import coverage
 
-    if not coverage(compilation.get("conversation_data")):
+    if not compilation or not coverage(compilation.get("conversation_data") or {}):
         return replies
     slots = {s["slot"]: s for s in (compilation.get("question") or {}).get("slots", [])}
+
+    def get(reply, key):
+        return reply.get(key) if isinstance(reply, dict) else getattr(reply, key, None)
+
     return [r for r in replies if not (
-        r.action == "CONDITION_TRUE" and slots.get(r.slot, {}).get("kind") == "decision"
-        and slots[r.slot].get("decision_type") == "designation"
-        and any(o.slot == r.slot and o.action == "VALUE" for o in replies))]
+        get(r, "action") == "CONDITION_TRUE"
+        and slots.get(get(r, "slot"), {}).get("kind") == "decision"
+        and slots[get(r, "slot")].get("decision_type") == "designation"
+        and any(get(o, "slot") == get(r, "slot") and get(o, "action") == "VALUE"
+                for o in replies))]

@@ -325,3 +325,220 @@ def test_a_designation_and_its_box_confirmation_are_one_reply():
         (1, "VALUE"), (2, "CONDITION_TRUE")]
     compilation["conversation_data"] = {}
     assert len(merge_decision_assent(compilation, replies)) == 3
+    # The router's raw JSON replies are merged the same way, before the duplicate filter.
+    raw = [{"slot": 1, "action": "VALUE"}, {"slot": 1, "action": "CONDITION_TRUE"}]
+    compilation["conversation_data"] = {"dialogue_coverage_revision": 1}
+    assert merge_decision_assent(compilation, raw) == [{"slot": 1, "action": "VALUE"}]
+
+
+def _declaration_box(origin="decision", written=True, grouped=False, revision=1):
+    data = {"dialogue_coverage_revision": revision,
+            "catalog": {"candidates": {"d.cb0": {"type": "checkbox"}}},
+            "audit": {"fields": [{"candidate_id": "d.cb0"}], "choice_groups": {
+                "g": {"options": ["d.cb0"], "validation": "GROUNDED_GROUP",
+                      "selection": "multiple", "min_selected": 0}} if grouped else {}},
+            "dialogue": {"answers": {"decision:k": {"written_fields": {"d.cb0": written}}},
+                         "user_values": {"d.cb0": {
+                             "value": True, "origin": origin, "decision_key": "decision:k",
+                             "assent_quote": "Confermo la dichiarazione."}}}}
+    return data
+
+
+def test_a_lone_declaration_box_ticked_by_assent_reaches_the_export():
+    from app.compilation_choices import materialize_choices
+    from app.compilation_conversation import blocked_fields
+
+    data = _declaration_box()
+    assert materialize_choices(data, [], ["d.cb0"])[0] == {"d.cb0": True}
+    assert "d.cb0" not in blocked_fields({**data, "conversation_revision": 1})
+    for other in (_declaration_box(origin=None), _declaration_box(written=False),
+                  _declaration_box(revision=None)):
+        with pytest.raises(ValueError, match="Checkbox senza gruppo"):
+            materialize_choices(other, [], ["d.cb0"])
+
+
+def test_merging_replies_without_a_compilation_changes_nothing():
+    from app.compilation_conversation import merge_decision_assent
+
+    replies = [{"slot": 1, "action": "VALUE"}, {"slot": 1, "action": "CONDITION_TRUE"}]
+    assert merge_decision_assent(None, replies) == replies
+    assert merge_decision_assent({"conversation_data": None}, replies) == replies
+
+
+def test_a_quote_of_whole_sentences_in_order_is_the_stretch_that_holds_them():
+    from app.compilation_user_decisions import covering_span
+
+    message = "Indico Anna Riva per i rilievi. Bruno Sala farà il collaudo. Confermo la casella."
+    assert covering_span(message, "Indico Anna Riva per i rilievi. Confermo la casella.") == message
+    assert covering_span(message, "Confermo la casella. Indico Anna Riva per i rilievi.") is None
+    assert covering_span(message, "Indico Anna Riva. Confermo la casella.") is None
+    assert covering_span(message, "Indico Anna Riva per i rilievi.") is None  # one sentence
+    assert designation_values(message, ["a", "b"]) == {"a": "Anna Riva per i rilievi",
+                                                       "b": "Bruno Sala farà il collaudo"}
+
+
+def test_a_sentence_quoted_inside_a_stitched_quote_is_routed():
+    from app.compilation_conversation import unrouted_sentences
+
+    message = ("Per la pratica nomino Anna Riva per i rilievi. Bruno Sala seguirà il collaudo. "
+               "Confermo la casella relativa.")
+    quote = "nomino Anna Riva per i rilievi. Confermo la casella relativa."
+    assert unrouted_sentences(message, [quote], stitched=True) == [
+        "Bruno Sala seguirà il collaudo."]
+    assert len(unrouted_sentences(message, [quote])) == 2  # previous profiles: unchanged
+
+
+def test_a_form_line_with_blanks_is_not_asked_as_a_clause():
+    compact = {"labels": {"condition:a": ["Registro ditte «Como»", "Numero ditta «77»"]}}
+    stated = {"key": "condition:a", "kind": "applicability", "slot": 1, "question": "",
+              "condition": "partecipa con una sede secondaria nel territorio"}
+    text, _ = compact_question(stated, "", compact)
+    assert text.startswith("Nel vostro caso vale «partecipa con una sede secondaria")
+    for line in ("iscritto all'elenco della Regione ________ al n. ______",
+                 "iscritto all'elenco della Regione .......... al n. ....",
+                 "iscritto all'elenco della Regione [[x.s0]] al n. [[x.s1]]"):
+        text, _ = compact_question({**stated, "condition": line}, "", compact)
+        assert text.startswith("Inserisco Registro ditte «Como», Numero ditta «77»?"), line
+
+
+def _clause_session(revision=1):
+    paragraphs = [
+        {"id": "k1", "text": "Qualora vi sia conferimento, i professionisti addetti alla "
+                             "prestazione saranno i seguenti:"},
+        {"id": "k2", "text": "________", "text_with_fields": "[[k2.s0]]"},
+        {"id": "k3", "text": "________", "text_with_fields": "[[k3.s0]]"},
+    ]
+    return {"dialogue_coverage_revision": revision, "writable_ids": ["k2.s0", "k3.s0"],
+            "catalog": {"template_sha256": "t", "blocks": [{"paragraphs": paragraphs}],
+                        "candidates": {"k2.s0": {"type": "text", "context_id": "k2"},
+                                       "k3.s0": {"type": "text", "context_id": "k3"}}},
+            "audit": {"version": 12, "fields": [
+                {"candidate_id": c, "proposal": None, "conditions": ["m1"],
+                 "validation_errors": []} for c in ("k2.s0", "k3.s0")],
+                "conditions": {"m1": {"form_evidence": {"paragraph_id": "k1",
+                                                        "quote": paragraphs[0]["text"]},
+                                      "scope": [{"kind": "candidate", "id": "k2.s0"}]}}},
+            "dialogue": {"answers": {}, "user_values": {}}}
+
+
+def test_a_model_condition_on_the_decision_clause_does_not_hide_the_question():
+    from app.compilation_user_decisions import decision_questions, imply_clause
+
+    data = _clause_session()
+    [question] = decision_questions(data)
+    assert question["decision_type"] == "designation"
+    assert question["field_ids"] == ["k2.s0", "k3.s0"]
+    record = {"key": question["key"], "user_quote": "Indico Anna Riva e Bruno Sala."}
+    assert imply_clause(data, question, record) == ["m1"]
+    receipt = data["dialogue"]["answers"]["condition:m1"]
+    assert receipt["applies"] is True and receipt["implied_by"] == question["key"]
+    assert receipt["affected_fields"] == ["k2.s0", "k3.s0"]
+    # Earlier profiles: the open MODEL condition still holds the question.
+    assert decision_questions(_clause_session(revision=None)) == []
+    # A clause the USER excluded is not reopened.
+    data = _clause_session()
+    data["dialogue"]["answers"]["condition:m1"] = {"applies": False}
+    assert decision_questions(data) == []
+
+
+def _capacity_session(aspect, revision=1, heading="IN QUALITÀ DI"):
+    paragraphs = [{"id": "h", "text": heading}, *(
+        {"id": f"o{n}", "text": f"☐ {label}", "text_with_choices": f"☐ {label}"}
+        for n, label in ((1, "titolare di ditta individuale"), (2, "socio di cooperativa")))
+        , {"id": "z", "text": "CHIEDE"}]
+    candidates = {f"o{n}.cb0": {"type": "checkbox", "context_id": f"o{n}", "location": {},
+                                "section_ids": []} for n in (1, 2)}
+    condition = {"validation": "GROUNDED_PROPOSAL", "aspect": aspect, "applies_to": ["o1.cb0"],
+                 "form_evidence": {"paragraph_id": "o1", "quote": paragraphs[1]["text"]}}
+    receipt = {"provenance": "USER", "action": "CONDITION_TRUE", "applies": True,
+               "question": "Vale?", "user_quote": "Sì", "ambiguity_check": "SEMANTIC_GUARD"}
+    data = {"generation_revision": 3, "dialogue_coverage_revision": revision,
+            "catalog": {"blocks": [{"paragraphs": paragraphs}], "candidates": candidates}}
+    return data, condition, receipt
+
+
+def test_the_form_capacity_region_proves_an_option_whatever_the_model_aspect():
+    from app.compilation_branch_evidence import _capacity_trigger
+
+    data, condition, receipt = _capacity_session("other")
+    cid, (heading, options) = _capacity_trigger(data, "c", condition, receipt)
+    assert cid == "o1.cb0" and set(options) == {"o1.cb0", "o2.cb0"}
+    assert _capacity_trigger(*_capacity_session("other", revision=None)[:1], "c",
+                             condition, receipt) is None
+    # No literal capacity heading: the boxes are not options of a capacity choice.
+    data, condition, receipt = _capacity_session("other", heading="DICHIARA INOLTRE")
+    assert _capacity_trigger(data, "c", condition, receipt) is None
+
+
+def _signer_clause(monkeypatch, affected):
+    import app.compilation_conversation as conversation
+    import app.compilation_scope_review as scope_review
+    import app.compilation_source_reuse as source_reuse
+
+    group = {"proofs": [{"id": "s"}], "targets": ["n.s1", "n.s2"]}
+    monkeypatch.setattr(conversation, "_designated", lambda data: {
+        "n.s0": (group, {"user_quote": "Firma Ugo Neri.", "ambiguity_check": "SEMANTIC_GUARD"})})
+    monkeypatch.setattr(source_reuse, "pending_signatory_conditions", lambda data: set())
+    monkeypatch.setattr(scope_review, "target", lambda data, slot, ids: {"ids": ids})
+    monkeypatch.setattr(scope_review, "proof", lambda target, receipt: "p")
+    monkeypatch.setattr(scope_review, "valid_receipt", lambda *a: True)
+    answers = {"condition:c1": {"action": "CONDITION_TRUE", "applies": True,
+                                "provenance": "USER", "affected_fields": affected,
+                                "user_quote": "Firma Ugo Neri."}}
+    return {"dialogue_coverage_revision": 1, "dialogue_state_revision": 1,
+            "audit": {"conditions": {"c1": {"form_evidence": {"paragraph_id": "s",
+                                                              "quote": "Il firmatario"}}},
+                      "fields": [{"candidate_id": c, "conditions": ["c1"]}
+                                 for c in ("n.s0", "n.s1", "n.s2")]},
+            "dialogue": {"answers": answers}}
+
+
+def test_a_clause_confirmed_for_the_name_only_extends_to_the_same_person(monkeypatch):
+    from app.compilation_conversation import imply_entity_receipts
+
+    data = _signer_clause(monkeypatch, ["n.s0"])
+    assert imply_entity_receipts(data) == ["Il firmatario"]
+    receipt = data["dialogue"]["answers"]["condition:c1"]
+    assert receipt["affected_fields"] == ["n.s0", "n.s1", "n.s2"]
+    assert receipt["implied_by"] == "field:n.s0" and receipt["extends"]["affected_fields"] == [
+        "n.s0"]
+    # A receipt that already covers the clause is left as it is.
+    data = _signer_clause(monkeypatch, ["n.s0", "n.s1", "n.s2"])
+    assert imply_entity_receipts(data) == []
+    assert "implied_by" not in data["dialogue"]["answers"]["condition:c1"]
+
+
+def test_a_model_anchor_outside_the_clause_still_follows_the_designated_person(monkeypatch):
+    from app.compilation_conversation import imply_entity_receipts
+
+    data = _signer_clause(monkeypatch, ["n.s0"])
+    del data["dialogue"]["answers"]["condition:c1"]
+    data["audit"]["conditions"]["c1"]["form_evidence"]["paragraph_id"] = "altrove"
+    data["audit"]["fields"].append({"candidate_id": "x.s0", "conditions": ["c1"]})
+    import app.compilation_conversation as conversation
+
+    monkeypatch.setattr(conversation, "_designated", lambda data: {"n.s0": (
+        {"proofs": [{"id": "s"}], "targets": ["n.s1", "n.s2"]},
+        {"user_quote": "Firma Ugo Neri.", "value": "Ugo Neri"})})
+    assert imply_entity_receipts(data) == ["i dati di Ugo Neri"]
+    receipt = data["dialogue"]["answers"]["condition:c1"]
+    assert receipt["affected_fields"] == ["n.s0", "n.s1", "n.s2"]  # x.s0 has nothing to write
+    # A field of someone else with a value keeps the question.
+    data = _signer_clause(monkeypatch, ["n.s0"])
+    del data["dialogue"]["answers"]["condition:c1"]
+    data["audit"]["conditions"]["c1"]["form_evidence"]["paragraph_id"] = "altrove"
+    data["audit"]["fields"].append({"candidate_id": "x.s0", "conditions": ["c1"],
+                                    "validation": "GROUNDED_PROPOSAL", "fact_id": "f"})
+    assert imply_entity_receipts(data) == []
+
+
+def test_an_implied_entity_confirmation_is_announced_once(monkeypatch):
+    from app.compilation_conversation import imply_entity_receipts
+
+    data = _signer_clause(monkeypatch, ["n.s0"])
+    assert imply_entity_receipts(data) == ["Il firmatario"]
+    # Next turn: the implied receipt is withdrawn and implied again, without a new notice.
+    data["dialogue"]["answers"]["condition:c1"] = data["dialogue"]["answers"][
+        "condition:c1"]["extends"]
+    assert imply_entity_receipts(data) == []
+    assert data["dialogue"]["answers"]["condition:c1"]["implied_by"] == "field:n.s0"
