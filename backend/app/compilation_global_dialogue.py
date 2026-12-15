@@ -1736,7 +1736,8 @@ def key_people(data, sources):
     from app.compilation_conversation import _designated
     from app.compilation_person_cards import ROLES, holders, reference_date
 
-    people = [("firma", name) for _, (_, name) in _designated(data).items()]
+    people = [("firma", receipt["value"]) for _, (_, receipt) in _designated(data).items()
+              if isinstance(receipt, dict) and receipt.get("value")]
     shown = {_plain(name) for _, name in people}
     reference = reference_date(data)
     for key in KEY_ROLES if sources else ():
@@ -1775,10 +1776,16 @@ def compact_context(data, pool, sources=()):
     for q in pool:
         topic = user_topic(data, q)
         name = short_form_text(q.get("label") or "", 50)
-        topics[q["key"]] = (name[:1].lower() + name[1:] if topic and name
-                            else f"conferma di {(labels.get(q['key']) or [name or 'un dato'])[0]}")
+        if q.get("kind") == "applicability":
+            name = f"conferma di {(labels.get(q['key']) or [name or 'un dato'])[0]}"
+        elif not topic and q.get("kind") == "value":
+            name = short_form_text((labels.get(q["key"]) or [name or "un dato"])[0], 50)
+        topics[q["key"]] = name[:1].lower() + name[1:] if name else "un dato"
     documented = sum(1 for f in audit.get("fields", []) if documented_proposal(f))
-    return {"people": people, "labels": labels, "topics": topics,
+    candidates = (data.get("catalog") or {}).get("candidates", {})
+    boxed = [q["key"] for q in pool if any(candidates.get(c, {}).get("type") == "checkbox"
+                                           for c in q.get("field_ids", []))]
+    return {"people": people, "labels": labels, "topics": topics, "boxed": boxed,
             "order": [q["key"] for q in pool], "documented": documented}
 
 
@@ -1810,8 +1817,9 @@ def compact_question(slot, text, compact):
         lines = [line for line in str(slot.get("question") or text).splitlines() if line.strip()]
         clause = short_form_text(lines[1], 90) if len(lines) > 1 else ""
         consequence = {
-            "designation": "Scrivo i nomi sulle righe del modulo; la casella della "
-                           "dichiarazione la barro solo se lo confermi espressamente.",
+            "designation": "Scrivo i nomi sulle righe del modulo" + (
+                "; la casella della dichiarazione la barro solo se lo confermi espressamente."
+                if slot["key"] in compact.get("boxed", [slot["key"]]) else "."),
             "attestation": "Sì, confermo: barro la casella; se rinvii resta vuota.",
         }.get(slot.get("decision_type"), "La registro nel report; se rinvii, resta aperta.")
         text = (_one_line(lines[0] if lines else text, 160)
@@ -1837,7 +1845,7 @@ def compact_question(slot, text, compact):
 def compact_message(receipt, slots, pool, compact, exportable_count):
     """(1) what I found, (2) closed questions, (3) what remains, (4) the partial-draft exit."""
     found = []
-    if receipt := _one_line(receipt, 220):
+    if receipt := _one_line(receipt, 400):
         found.append(receipt)
     names = "; ".join(f"{role} {name}" for role, name in compact["people"])
     count = compact["documented"]
@@ -1906,6 +1914,13 @@ def render_dialogue(plan, pool, *, exportable_count=None, follow_up=False,
         conditions = [q for q in rest if by_slot[q.slot]["kind"] == "applicability"]
         questions = (required + conditions + imposed + [
             q for q in rest if q not in conditions])[:MAX_QUESTIONS]
+    if compact is not None:
+        # v6: the open USER topic of the turn is asked whole (ADR-23), whatever the narrator
+        # picked: two designations answered in one message need two slots.
+        asked = {q.slot for q in questions}
+        questions = [*questions, *(DialogueQuestion(slot=q["slot"], question="Decisione del modulo")
+                                   for q in pool if q["kind"] == "decision"
+                                   and q["slot"] not in asked)][:COMPACT_QUESTIONS]
     for i, q in enumerate(questions):
         slot, text = by_slot[q.slot], q.question
         if (slot["kind"] == "applicability" and (slot.get("form_clause")
@@ -2017,6 +2032,11 @@ async def _narrate_once(data, folder):
     revised = data.get("dialogue_revision") == 1
     if revised:
         context["reference_date"] = datetime.now(UTC).date().isoformat()
+        if compact_enabled(data):
+            from app.compilation_person_cards import reference_date
+
+            # v6: the date the USER's request refers to, as for the roles (ADR-27).
+            context["reference_date"] = reference_date(data).isoformat()
     saved_sources = []
     if (folder / "input.json").is_file():
         saved_input = json.loads((folder / "input.json").read_text())
@@ -2069,6 +2089,8 @@ async def _narrate_once(data, folder):
                 client, settings, body, NARRATION_SECONDS,
                 response_schema=schema), timeout=NARRATION_SECONDS)
         _save(root / "response.txt", raw, settings.api_key)
+        if compact_enabled(data):
+            raw = singular_slots(raw)
         plan = request_class.model_validate_json(raw.strip())
         irregular = None
         if revised:
@@ -2213,6 +2235,23 @@ def reviewed_unheld_ids(data):
     return reviewed - set(dialogue.get("held_candidate_ids", []))
 
 
+def singular_slots(raw):
+    """v6: «proposal_slot»: 8 for «proposal_slots»: [8] in a hold group, the only repair of the
+    narrator's JSON; anything else is validated as received."""
+    try:
+        plan = json.loads(raw.strip())
+    except ValueError:
+        return raw
+    groups = plan.get("hold_groups") if isinstance(plan, dict) else None
+    if not isinstance(groups, list):
+        return raw
+    for group in groups:
+        if (isinstance(group, dict) and "proposal_slots" not in group
+                and type(group.get("proposal_slot")) is int):
+            group["proposal_slots"] = [group.pop("proposal_slot")]
+    return json.dumps(plan, ensure_ascii=False)
+
+
 def _narration_fallback(data):
     from app.compilation_global_sessions import review_fields
 
@@ -2222,6 +2261,20 @@ def _narration_fallback(data):
             "reviewed_candidate_ids": list(reviewed), "reviewed_candidate_fingerprints": reviewed}
     selection = export_selection({"global_compilation": {
         **data, "fields": review_fields(data), "dialogue": kept}})
+    if compact_enabled(data):
+        # v6: the questions are the backend's own; without a summary they are still asked.
+        from app.compilation_conversation import selective_pool
+
+        pool = question_pool(data)
+        compact = compact_context(data, pool)
+        asked = selective_pool({**data, "dialogue": kept}, pool)
+        result = render_dialogue(DialoguePlan(message=continuation_receipt(previous)), asked,
+                                 exportable_count=len(selection[0]) + len(selection[2]),
+                                 follow_up=True, require_confirmation=True, fill_open=True,
+                                 conversational=True, compact=compact)
+        return {**kept, **result, "model": None,
+                "report_notes": [*previous.get("report_notes", []),
+                                 "Riepilogo del narratore non disponibile: domande del backend."]}
     plan = DialoguePlan(message=(
         "Non sono riuscito ad aggiornare il riepilogo dopo due tentativi. "
         "Ho conservato l'analisi e le tue indicazioni. Le proposte non ancora controllate "
@@ -2478,6 +2531,24 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                             sessions.read_original(row), message, alone=boxed == [slot]):
                         record.update(write_authorized=True, written_fields=written,
                                       verification="USER_DECISION_WRITTEN")
+                elif (slot["kind"] == "decision" and reply.action == "CONDITION_TRUE"
+                      and slot.get("decision_type") == "attestation" and compact_enabled(data)):
+                    # v6: a yes to the closed attestation question is the explicit assent
+                    # itself (ADR-12); without it nothing is ticked and the question stays.
+                    from app.compilation_user_decisions import write_decision
+
+                    record.update(value=reply.user_quote, write_authorized=False,
+                                  verification="PENDING_DESTINATION_REVIEW")
+                    boxed = [s for s in slots.values() if s.get("kind") == "decision" and any(
+                        data["catalog"]["candidates"].get(c, {}).get("type") == "checkbox"
+                        for c in s["field_ids"])]
+                    written = write_decision(data, slot, {**record, "key": slot["key"]},
+                                             sessions.read_original(row), message,
+                                             alone=boxed == [slot])
+                    if not written:
+                        raise ValueError("Serve un assenso esplicito alla dichiarazione")
+                    record.update(write_authorized=True, written_fields=written,
+                                  verification="USER_DECISION_WRITTEN")
                 elif slot["kind"] == "choice" and reply.action == "VALUE":
                     from app.compilation_choices import user_choice
 
@@ -2614,6 +2685,13 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                 if r["origin"] == "ROUTER" and r["reason_code"] == "UNRELATED"]
             latest["unaccepted"] = [r for r in latest["unaccepted"]
                                     if r not in latest["discarded_proposals"]]
+        if compact_enabled(data) and value_extractions:
+            # v6: a destination the USER's decision just wrote keeps that receipt (ADR-26);
+            # an extra extraction of the same message does not overwrite it.
+            decided = {cid for r in accepted for cid in (r.get("written_fields") or {})}
+            value_extractions = [e for e in value_extractions
+                                 if not set((e.get("values") or {}) if isinstance(e, dict)
+                                            else {}) & decided]
         extra_accepted, extra_refused, captured = (extraction.persist(
             data, sessions.read_original(row), slots, message, value_extractions)
             if value_extractions else ([], [], False))

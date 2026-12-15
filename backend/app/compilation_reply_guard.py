@@ -260,6 +260,10 @@ _RESERVE = re.compile(r"\b(?:non|no|ma|però|tranne|eccetto|salvo|forse|oppure|i
                       r"tuttavia|solo|soltanto)\b", re.I)
 
 
+def _plain_text(text):
+    return " ".join(str(text or "").casefold().split()).strip(" .!;,")
+
+
 def closed_assent(quote, question):
     """A yes to a closed question: bare, or followed by a precision about the asked fields.
 
@@ -378,6 +382,15 @@ async def verify_field_replies(message, context, replies, *, request):
             shown = {s["slot"] for s in context.get("slots", [])
                      if s.get("kind") == "applicability" and s.get("destinations_shown")}
             asked = [s for s in context.get("slots", []) if not s.get("direct_instruction")]
+            bare = None
+            if (scope.get("closed_assent_revision") == 1 and len(asked) == 1
+                    and asked[0].get("kind") == "value"
+                    and (reply := by_slot.get(asked[0]["slot"])) is not None
+                    and reply.action == "VALUE" and reply.value
+                    and _plain_text(message) == _plain_text(reply.value)):
+                # v6: the whole message is the value of the only value question asked: its
+                # destination is that question's, the content check stays the model's.
+                bare = asked[0]["slot"]
             if scope.get("closed_assent_revision") == 1 and len(asked) == 1:
                 # v6: «sì», «confermo» or a yes with a precision about the asked fields answers
                 # the only closed question of the turn, whatever the model says.
@@ -393,7 +406,7 @@ async def verify_field_replies(message, context, replies, *, request):
             for check in checks:
                 target = scope["slots"].get(str(check.slot), {})
                 closed = (check.slot in shown and by_slot[check.slot].action in {
-                    "CONDITION_TRUE", "CONDITION_FALSE"})
+                    "CONDITION_TRUE", "CONDITION_FALSE"}) or check.slot == bare
                 if (check.slot in expected and counts[check.slot] == 1
                         and check.result == "SUPPORTED"
                         and (check.scope_result == "SUPPORTED" or closed)

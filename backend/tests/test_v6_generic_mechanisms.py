@@ -28,17 +28,19 @@ from app.compilation_person_cards import (
 from app.compilation_reply_guard import closed_assent
 from app.compilation_user_decisions import box_assent, designation_values
 
-PROSE = {"chunk_id": "c1", "file_id": "f1", "content": (
+_META = {"chunk_index": 0, "source_name": "fonte-sintetica.md", "role": "source",
+         "scope": "project", "project_id": "prova", "category": "company"}
+PROSE = {**_META, "chunk_id": 1, "file_id": "f1", "content": (
     "Organigramma della cooperativa Alfa Servizi\n\n"
     "Carla Bianchi, nata a Torino il 3 aprile 1979, codice fiscale BNCCRL79D43L219K, "
     "è amministratore delegato dal 1° gennaio 2024.\n")}
-TABLE = {"chunk_id": "c2", "file_id": "f2", "content": (
+TABLE = {**_META, "chunk_id": 2, "file_id": "f2", "content": (
     "Tabella del personale tecnico\n\n"
     "| Nominativo | Nato il | Cod. fiscale | Ruolo |\n|---|---|---|---|\n"
     "| Paolo Neri | 12/02/1980 | NREPLA80B12F205Z | direttore tecnico dal 01/03/2020 |\n"
     "| Mario Verdi | 05/05/1970 | VRDMRA70E05H501X | amministratore unico dal 2015 al "
     "31/12/2025 |\n")}
-CARD = {"chunk_id": "c3", "file_id": "f3", "content": (
+CARD = {**_META, "chunk_id": 3, "file_id": "f3", "content": (
     "Scheda: Ing. Sara Gialli\n"
     "- Luogo e data di nascita: Pisa, 21/07/1988\n"
     "- C.F. (personale): GLLSRA88L61G702P\n"
@@ -95,7 +97,7 @@ def test_holders_use_the_domain_role_valid_at_the_reference_date():
 
 
 def test_homonyms_with_different_tax_codes_give_no_person():
-    other = {"chunk_id": "c9", "file_id": "f9", "content": (
+    other = {**_META, "chunk_id": 9, "file_id": "f9", "content": (
         "Paolo Neri, nato a Siena il 1 maggio 1990, codice fiscale NREPLA90E01I726Q, "
         "è socio della cooperativa.\n")}
     assert person([TABLE], "Paolo Neri") is not None
@@ -233,7 +235,7 @@ def test_a_form_role_links_the_person_who_holds_it_at_the_reference_date():
     from app.compilation_source_reuse import role_holder_pass
 
     data, audit, fields = _role_session("Direttore tecnico dell'impresa:", "Paolo Neri", False)
-    assert role_holder_pass(data, audit, fields, {"c2": TABLE}) == 1
+    assert role_holder_pass(data, audit, fields, {2: TABLE}) == 1
     recovered = fields["n.s0"]
     assert recovered["proposal_grounding"] == "GROUNDED_PROPOSAL"
     assert recovered["proposed_value"] == "Paolo Neri" and not recovered["validation_errors"]
@@ -244,7 +246,7 @@ def test_a_role_ceased_before_the_reference_date_vetoes_the_link():
     from app.compilation_source_reuse import role_holder_pass
 
     data, audit, fields = _role_session("Amministratore unico:", "Mario Verdi", True)
-    assert role_holder_pass(data, audit, fields, {"c2": TABLE}) == 1
+    assert role_holder_pass(data, audit, fields, {2: TABLE}) == 1
     assert fields["n.s0"]["validation"] == "REJECTED"
     assert "Ruolo non valido alla data di riferimento" in fields["n.s0"]["validation_errors"]
 
@@ -253,7 +255,7 @@ def test_a_role_held_by_someone_else_recovers_nothing():
     from app.compilation_source_reuse import role_holder_pass
 
     data, audit, fields = _role_session("Direttore tecnico:", "Carla Bianchi", False)
-    assert role_holder_pass(data, audit, fields, {"c1": PROSE, "c2": TABLE}) == 0
+    assert role_holder_pass(data, audit, fields, {1: PROSE, 2: TABLE}) == 0
     assert fields["n.s0"]["validation"] == "REVIEW_REQUIRED"
 
 
@@ -274,3 +276,52 @@ def test_open_user_topics_are_asked_in_form_order_grouped_by_topic():
     assert [q["key"] for q in coverage_questions(data, pool)] == ["decision:c", "decision:b"]
     data.pop("dialogue_coverage_revision")
     assert coverage_questions(data, pool) == []
+
+
+def test_a_designation_keeps_only_its_own_sentences():
+    reply = ("Indico Anna Riva per i rilievi. Indico anche Bruno Sala per il collaudo. "
+             "Nomino Anna Riva anche coordinatrice. Confermo la dichiarazione.")
+    assert designation_values(reply, ["a", "b"]) == {"a": "Anna Riva per i rilievi",
+                                                     "b": "Bruno Sala per il collaudo"}
+
+
+def test_a_rejected_person_fact_is_regrounded_on_the_card_of_the_role_holder():
+    from app.compilation_source_reuse import role_holder_pass
+
+    data, audit, fields = _role_session("Direttore tecnico:", "Paolo Neri", False)
+    audit["facts"]["f1"].update(value="NREPLA80B12F205Z", validation="REJECTED",
+                                validation_errors=["Estratto/valore non presente nella SOURCE"])
+    fields["n.s0"]["validation_errors"] = ["Fatto SOURCE assente o rifiutato"]
+    assert role_holder_pass(data, audit, fields, {2: TABLE}) == 1
+    recovered = fields["n.s0"]
+    assert recovered["proposed_value"] == "NREPLA80B12F205Z"
+    assert recovered["source_evidence"][0]["quote"] in TABLE["content"]
+    # The same value for someone who does not hold the role recovers nothing.
+    data, audit, fields = _role_session("Direttore tecnico:", "Carla Bianchi", False)
+    audit["facts"]["f1"].update(value="BNCCRL79D43L219K", validation="REJECTED")
+    assert role_holder_pass(data, audit, fields, {1: PROSE, 2: TABLE}) == 0
+
+
+def test_the_narrator_singular_slot_key_is_the_only_repair():
+    from app.compilation_global_dialogue import singular_slots
+
+    fixed = singular_slots('{"hold_groups": [{"proposal_slot": 4, "blocker": "source"}]}')
+    assert '"proposal_slots": [4]' in fixed and "proposal_slot\"" not in fixed
+    assert singular_slots("non json") == "non json"
+
+
+def test_a_designation_and_its_box_confirmation_are_one_reply():
+    from types import SimpleNamespace
+
+    from app.compilation_conversation import merge_decision_assent
+
+    replies = [SimpleNamespace(slot=1, action="VALUE"),
+               SimpleNamespace(slot=1, action="CONDITION_TRUE"),
+               SimpleNamespace(slot=2, action="CONDITION_TRUE")]
+    compilation = {"conversation_data": {"dialogue_coverage_revision": 1}, "question": {
+        "slots": [{"slot": 1, "kind": "decision", "decision_type": "designation"},
+                  {"slot": 2, "kind": "applicability"}]}}
+    assert [(r.slot, r.action) for r in merge_decision_assent(compilation, replies)] == [
+        (1, "VALUE"), (2, "CONDITION_TRUE")]
+    compilation["conversation_data"] = {}
+    assert len(merge_decision_assent(compilation, replies)) == 3

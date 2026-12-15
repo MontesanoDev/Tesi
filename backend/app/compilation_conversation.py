@@ -747,10 +747,16 @@ def blocked_fields(data):
     blocked = set(dialogue.get("excluded_fields", {}))
     # Documented options alone cannot select a checkbox in this conversational flow.
     # The ordinary scope/cardinality validators still verify every USER choice.
+    from app.compilation_profile import coverage
+
     for cid, candidate in data["catalog"]["candidates"].items():
         if candidate.get("type") != "checkbox":
             continue
         user = dialogue.get("user_values", {}).get(cid, {})
+        decision = dialogue.get("answers", {}).get(user.get("decision_key") or "", {})
+        if (coverage(data) and user.get("origin") == "decision" and user.get("assent_quote")
+                and (decision.get("written_fields") or {}).get(cid) is True):
+            continue  # ADR-26: ticked by an explicit USER assent to its own declaration
         receipt = dialogue.get("answers", {}).get("choice:" + str(user.get("choice_group_id")), {})
         if receipt.get("action") != "VALUE" or receipt.get("selected_options") is None:
             blocked.add(cid)
@@ -821,7 +827,10 @@ def _form_position(data):
                     for pid in cell.get("paragraph_ids", []):
                         order.setdefault(pid, len(order))
     for cid, candidate in ((data.get("catalog") or {}).get("candidates") or {}).items():
-        position[cid] = order.get(candidate.get("context_id"), len(order))
+        # A table cell may have no paragraph of its own: its anchors place it in the FORM.
+        places = [order[p] for p in [candidate.get("context_id"),
+                                     *candidate.get("anchor_paragraph_ids", [])] if p in order]
+        position[cid] = min(places, default=len(order))
     return position
 
 
@@ -949,8 +958,9 @@ def imply_branch_choices(data):
     dialogue = data.setdefault("dialogue", {})
     answers = dialogue.setdefault("answers", {})
     users = dialogue.setdefault("user_values", {})
+    earlier = {}
     for key in [k for k, r in answers.items() if k.startswith("choice:") and r.get("implied_by")]:
-        del answers[key]
+        earlier[key] = answers.pop(key).get("selected_options")
     for cid in [c for c, v in users.items() if v.get("implied_by") and v.get("choice_group_id")]:
         del users[cid]
     confirmed = {k.removeprefix("condition:") for k, r in answers.items()
@@ -985,7 +995,10 @@ def imply_branch_choices(data):
         users[cid] = {"value": True, "provenance": "USER", "label": group["options"][cid]["label"],
                       "user_quote": record["user_quote"], "choice_group_id": gid,
                       "implied_by": origin}
-        shown.append(group["options"][cid]["label"])
+        announced = dialogue.setdefault("announced_implied_choices", {})
+        if announced.get(gid) != [index] and earlier.get("choice:" + gid) != [index]:
+            shown.append(group["options"][cid]["label"])  # said once, when first implied
+        announced[gid] = [index]
     return shown
 
 
@@ -1057,3 +1070,19 @@ def imply_option_identity(data):
             answers[slot] = implied
             shown.append(item["form_evidence"]["quote"])
     return shown
+
+
+def merge_decision_assent(compilation, replies):
+    """v6: a designation answered with names and, in the same message, a confirmation of its
+    box is one reply. The confirmation is read from the message by the box gate (ADR-12,
+    compilation_user_decisions.box_assent); a second reply to the same slot would make the
+    guard refuse both."""
+    from app.compilation_profile import coverage
+
+    if not coverage(compilation.get("conversation_data")):
+        return replies
+    slots = {s["slot"]: s for s in (compilation.get("question") or {}).get("slots", [])}
+    return [r for r in replies if not (
+        r.action == "CONDITION_TRUE" and slots.get(r.slot, {}).get("kind") == "decision"
+        and slots[r.slot].get("decision_type") == "designation"
+        and any(o.slot == r.slot and o.action == "VALUE" for o in replies))]

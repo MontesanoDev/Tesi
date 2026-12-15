@@ -941,6 +941,9 @@ async def plan_chat_turn(
                 from app.compilation_conversation import complete_person_reply
 
                 completed = complete_person_reply(compilation, proposed.replies, question)
+                from app.compilation_conversation import merge_decision_assent
+
+                completed = merge_decision_assent(compilation, completed)
                 redundant = {r.slot for r in proposed.replies} - {r.slot for r in completed}
                 proposed = proposed.model_copy(update={"replies": completed})
                 raw_slots = {r["slot"] for r in data.get("replies", [])

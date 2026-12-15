@@ -218,11 +218,28 @@ _DESIGNATING = re.compile(r"(?:indic|design|nomin|incaric|propong|scelg|individu
                           re.I)
 
 
+def _designating_part(value):
+    """The sentences that name the designated persons: from the first one naming a person,
+    up to a sentence that names nobody new (another designation, a remark, a confirmation)."""
+    from app.compilation_person_cards import PERSON_NAME, person_name
+
+    kept, named = [], set()
+    for sentence in re.split(r"(?<=[.;!?])\s+", value):
+        found = {person_name(m[0]) for i in _people_spans(sentence)
+                 if (m := PERSON_NAME.match(sentence, i))} - {None}
+        if kept and (not found or found <= named):
+            break
+        if found:
+            kept.append(sentence)
+            named |= found
+    return " ".join(kept).strip() or value
+
+
 def designation_values(value, lines):
     """Literal spans of the USER reply on the blank lines, persons kept whole and in order:
     {cid: text}. With more persons than lines the first lines take one more person each
     (balanced); without a recognizable person the whole reply goes on the first line."""
-    value = value.strip()
+    value = _designating_part(value.strip())
     if not lines or not value:
         return {}
     starts = _people_spans(value) or [0]  # a lead-in («Indico», «designo») is not a name
@@ -234,7 +251,10 @@ def designation_values(value, lines):
     bounds = [*groups, len(value)]
     result = {}
     for cid, begin, end in zip(lines, bounds, bounds[1:]):
-        piece = re.sub(r"\s+(?:e|ed)$", "", value[begin:end].strip(" ,;.")).strip(" ,;.")
+        parts = re.split(r"(?<=[.;!?])\s+", value[begin:end].strip())
+        while len(parts) > 1 and not _people_spans(parts[-1]):
+            parts.pop()  # the next sentence's lead-in («Indico anche») stays out
+        piece = re.sub(r"\s+(?:e|ed)$", "", " ".join(parts).strip(" ,;.")).strip(" ,;.")
         if piece:
             result[cid] = piece
     return result

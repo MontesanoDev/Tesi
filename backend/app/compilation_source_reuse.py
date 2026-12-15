@@ -21,7 +21,7 @@ from copy import deepcopy
 
 from app.compilation_global import _allowed_sources, _citation_audit, _shared_facts
 from app.compilation_global_contract import SourceSpan
-from app.compilation_profile import generic
+from app.compilation_profile import coverage, generic
 from app.compilation_role_records import _same_person, _text
 from app.compilation_sessions import validate_value
 
@@ -51,7 +51,7 @@ def _selection(data, candidate_id):
     return None
 
 
-def _replaceable(field, audit, name, value, prop):
+def _replaceable(field, audit, name, value, prop, data=None):
     """A new independent proposal may supersede a failed binding, not a conflict."""
     if field.get("validation") == "GROUNDED_PROPOSAL" or field.get("proposal_grounding"):
         return False
@@ -66,7 +66,10 @@ def _replaceable(field, audit, name, value, prop):
     return (fact.get("validation") == "GROUNDED_PROPOSAL" and fact.get("entity") == "person"
             and _text(fact.get("subject", "")) == _text(name)
             and (_text(fact.get("value", "")) == _text(value) or prop == "address"
-                 and _text(fact.get("value", "")) == _text("via " + value)))
+                 and _text(fact.get("value", "")) == _text("via " + value)
+                 # v6: the office the USER named, a literal part of the person's offices.
+                 or prop == "role" and coverage(data) and _text(value) in _text(
+                     fact.get("value", ""))))
 
 
 def _identity(sources, name):
@@ -290,7 +293,7 @@ def _reuse_labelled(data, audit, fields, layout, project_id, sources):
             field = fields.get(cid)
             if (not field or cid in (data.get("dialogue") or {}).get("user_values", {})
                     or cid not in data["writable_ids"] or field.get("source_reuse")
-                    or not _replaceable(field, audit, name, value, prop)):
+                    or not _replaceable(field, audit, name, value, prop, data)):
                 continue
             proof_source = source_of[quote]
             fact = {"subject": name, "entity": "person",
@@ -421,6 +424,31 @@ def _form_roles(data, cid, reach=3):
     return set()
 
 
+def _card_fact(fact, found, source_map):
+    """The rejected person fact re-grounded on the person card: same subject, same value,
+    the card's literal quote; None if the card has no such value or the quote fails."""
+    from app.compilation_person_cards import same_value
+
+    value = str(fact.get("value") or "")
+    for key, item in found["attributes"].items():
+        if not value or not same_value(key, item["value"], value) or item["value"] != value:
+            continue
+        source = next((s for s in source_map.values() if item["quote"] in s.get("content", "")
+                       and s.get("chunk_id") == item.get("chunk_id")), None) or next(
+            (s for s in source_map.values() if item["quote"] in s.get("content", "")), None)
+        if source is None:
+            continue
+        record = {"subject": fact["subject"], "entity": "person",
+                  "aspect": fact.get("aspect") or "identity",
+                  "property": fact.get("property") or key, "value": value,
+                  "evidence": [{"chunk_id": source["chunk_id"], "quote": item["quote"]}]}
+        validated = _shared_facts({"f": record}, source_map, reject_empty=True)["f"]
+        if validated["validation"] == "GROUNDED_PROPOSAL":
+            return {**validated, "id": fact.get("id"), "card_recovery": {
+                "original_validation_errors": list(fact.get("validation_errors", []))}}
+    return None
+
+
 def role_holder_pass(data, audit, fields, source_map):
     """Recover a person fact refused only for its role link, veto one whose role is not valid.
 
@@ -449,8 +477,7 @@ def role_holder_pass(data, audit, fields, source_map):
             continue
         proposal = field.get("proposal") if isinstance(field.get("proposal"), dict) else {}
         fact = audit.get("facts", {}).get(field.get("fact_id") or proposal.get("fact_id") or "")
-        if (not fact or fact.get("entity") != "person"
-                or fact.get("validation") != "GROUNDED_PROPOSAL"):
+        if not fact or fact.get("entity") != "person":
             continue
         wanted = _form_roles(data, cid)
         if not wanted:
@@ -458,6 +485,13 @@ def role_holder_pass(data, audit, fields, source_map):
         found = person(sources, fact.get("subject", ""))
         if found is None:
             continue
+        if fact.get("validation") != "GROUNDED_PROPOSAL":
+            # ADR-22: the subject's card holds the same value with a literal quote.
+            fact = _card_fact(fact, found, source_map)
+            if fact is None:
+                continue
+            field = {**field, "subject_binding": {"validation_errors": list(
+                field.get("validation_errors", []))}}
         recorded = [r for r in found["roles"] if set(r["roles"]) & wanted]
         valid = [r for r in recorded if role_valid(r, reference)]
         grounded = (field.get("validation") == "GROUNDED_PROPOSAL"
