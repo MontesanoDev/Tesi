@@ -265,8 +265,9 @@ successiva a quella del lavoro.
 | 3 – 5 nov | Conversazione incrementale con modifiche controllate (3 nov); verifica del soggetto (4 nov); profilo `sezioni-2026-11-05` |
 | 8 – 11 nov | Branch di salvataggio; promozione R3 e R3.1 (11 nov) |
 | 9 – 14 dic | Visualizzatore dello storico (9 dic); prove con il server dell'università; benchmark gold a sei casi, laboratorio via API, 28 run, errata V1.1 delle equivalenze, analisi e piano (11–14 dic) |
-| 14 dic | Congelamento del motore misurato (tag `v4-misurato`); decisioni ADR-17…ADR-21 e branch `v5-generico` (tag `v5-generico`) |
-| 15 dic | Branch `v6` (tag `v6`): schede persona, ruoli alla data, copertura del dialogo, designazioni scritte, narratore compatto (ADR-22…ADR-27); Fase 5 in pausa |
+| 14 dic | Congelamento del motore misurato (tag `v4-misurato`); decisioni ADR-17…ADR-21 e branch `v5-generico` (tag `rilascio/v5-generico`) |
+| 15 dic | Branch `v6` (tag `rilascio/v6`): schede persona, ruoli alla data, copertura del dialogo, designazioni scritte, narratore compatto (ADR-22…ADR-27); Fase 5 in pausa |
+| 16 dic | Run di sviluppo v4/v6 (60 run); v6.1 (tag `rilascio/v6.1`): una decisione della richiesta iniziale non si chiede di nuovo (ADR-28) |
 
 ### 4.2 Versioni del motore di compilazione
 
@@ -284,7 +285,10 @@ successiva a quella del lavoro.
 | `sezioni-2026-11-05` | 5 nov | Profilo della serie v4 |
 | Modifiche dell'11 dic | 11 dic | Puntini come segnaposto, registro iniziale con ragionamento, seconda lettura della richiesta; committate il 14 dic con il tag `v4-misurato` |
 | `sezioni-2026-12-14` | 14 dic | Profilo del branch `v5-generico`: scelte e nome del firmatario dal registro, luogo e data, soggetto dalla clausola, regole specifiche rimosse (ADR-17…ADR-21) |
-| `sezioni-2026-12-15` | 15 dic | Profilo attuale (branch `v6`, flag `dialogue_coverage_revision`): ADR-22…ADR-27 |
+| `sezioni-2026-12-15` | 15 dic | Profilo del tag `rilascio/v6` (flag `dialogue_coverage_revision`): ADR-22…ADR-27 |
+| `sezioni-2026-12-16` | 16 dic | Profilo attuale (branch `v6`, tag `rilascio/v6.1`, flag `initial_request_revision`): ADR-28 |
+
+**Tag di rilascio** (rinominati il 15 dicembre, stessi commit): `rilascio/v5-generico` (prima `v5-generico`) e `rilascio/v6` (prima `v6`). I branch `v5-generico` e `v6` restano con il loro nome.
 
 **Versioni dell'app:** R2 (31 ottobre), R3 e R3.1 (11 novembre). Non è verificato che R3.1
 coincida con il codice del working tree valutato l'11 dicembre.
@@ -656,7 +660,7 @@ Riguarda le caselle di qualità o di forma di partecipazione.
 ### Decisioni del 14 dicembre 2026 (ADR-17…ADR-21)
 
 Decisioni dell'utente del 14 dicembre 2026, implementate nel branch `v5-generico` (tag
-`v5-generico`). Il motore misurato l'11 dicembre resta riproducibile dal tag `v4-misurato`
+`rilascio/v5-generico`). Il motore misurato l'11 dicembre resta riproducibile dal tag `v4-misurato`
 (commit `5956e4c`, impronta `codice_app` uguale a quella delle run v4).
 
 Criterio generale, valido per ogni modifica al motore:
@@ -955,6 +959,36 @@ Regole generalizzate:
 - **Conseguenze:** messaggi più brevi e una domanda per argomento. Il modello può ancora
   strutturare le condizioni in modi diversi fra un'esecuzione e l'altra.
 - **Stato:** in vigore dal profilo `sezioni-2026-12-15`.
+
+### ADR-28. Una decisione della richiesta iniziale non si chiede di nuovo
+
+- **Data:** 16 dicembre 2026.
+- **Contesto:** nelle run di sviluppo del 15–16 dicembre le quattro run v6 peggiori si
+  aprivano chiedendo di nuovo una scelta già dichiarata nella richiesta iniziale. In tre il
+  registro l'aveva registrata, ma le sue stesse ricevute ri-derivavano l'audit (il firmatario
+  diventava dell'utente, l'opzione scelta guadagnava la sua destinazione): la prova di ambito
+  non coincideva più e la ricevuta risultava superata. Nella quarta la lettura del registro
+  si era troncata.
+- **Decisione:**
+  - una ricevuta con `origin: initial_request` afferma una clausola o un'opzione del modulo,
+    non destinazioni mostrate all'utente: quando l'audit cambia, la prova di ambito si
+    ricalcola sul bersaglio corrente, come il registro la calcolerebbe ora
+    (`anchor_initial_receipts`), e la decisione non si chiede di nuovo. Alla creazione la
+    derivazione si ripete finché è stabile (al massimo tre volte); dopo una risposta, una volta;
+  - una scelta o un valore della richiesta non si ri-ancorano se una condizione che avevano
+    visto è stata poi esclusa, rinviata o cambiata: si chiedono di nuovo, dicendo perché;
+  - una lettura del registro troncata, scaduta o fuori schema si ripete una volta (troncata:
+    con il doppio dei token); una chiamata rifiutata no;
+  - se il registro non ha colto la decisione, la domanda la propone come già data, con un
+    estratto letterale della richiesta: «Hai indicato «…» nella richiesta iniziale: confermi
+    che vale «clausola»?» o «…: confermi l'opzione n)?». L'estratto si trova senza modello:
+    due parole di contenuto consecutive della richiesta, consecutive nella clausola e in
+    nessun'altra clausola o opzione, senza negazione nella stessa frase e fuori dai nomi propri.
+    È solo una proposta: nulla si registra senza la risposta.
+- **Conseguenze:** meno domande ripetute in apertura; una ricevuta della richiesta segue
+  l'audit anche quando il modello cambia le destinazioni. Il rilevatore lessicale può non
+  trovare una scelta scritta con parole diverse dal modulo: la domanda resta allora aperta.
+- **Stato:** in vigore dal profilo `sezioni-2026-12-16`.
 
 ### Decisioni minori
 

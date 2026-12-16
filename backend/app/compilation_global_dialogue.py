@@ -1790,13 +1790,49 @@ def compact_context(data, pool, sources=()):
     boxed = [q["key"] for q in pool if any(candidates.get(c, {}).get("type") == "checkbox"
                                            for c in q.get("field_ids", []))]
     return {"people": people, "labels": labels, "topics": topics, "boxed": boxed,
-            "order": [q["key"] for q in pool], "documented": documented}
+            "order": [q["key"] for q in pool], "documented": documented,
+            "indicated": indicated_decisions(data, pool)}
+
+
+def indicated_decisions(data, pool):
+    """ADR-28 (v6.1): open clauses and options the initial request already states, by slot key:
+    {"quote": literal excerpt of the request, "option": number of the option for a choice}.
+    They are asked as decisions already given, to confirm, never as open choices."""
+    from app.compilation_decision_registry import indicated_in_request
+    from app.compilation_profile import initial_request as anchored
+
+    if not anchored(data):
+        return {}
+    conditions = (data.get("audit") or {}).get("conditions", {})
+    clauses = {key: (item.get("form_clause") or {}).get("label")
+               or (item.get("form_evidence") or {}).get("quote") or ""
+               for key, item in conditions.items()}
+    found = {}
+    for q in pool:
+        if (q["kind"] == "applicability" and not q.get("authorization")
+                and not q.get("extension") and not q.get("stale_receipt")
+                and not q.get("hold_verification")):
+            own = set(q.get("condition_ids") or [q["key"].removeprefix("condition:")])
+            others = [text for key, text in clauses.items() if key not in own]
+            if quote := indicated_in_request(data, q.get("condition"), others):
+                found[q["key"]] = {"quote": quote}
+        elif q["kind"] == "choice" and not q.get("hold_selection") and (
+                q.get("selection") == "single" or q.get("form_owned")):
+            options = list(q.get("alternatives") or [])
+            hits = [(n, quote) for n, label in enumerate(options, 1) if (quote := (
+                indicated_in_request(data, label, options[:n - 1] + options[n:])))]
+            if len(hits) == 1:
+                found[q["key"]] = {"quote": hits[0][1], "option": hits[0][0]}
+    return found
 
 
 def compact_question(slot, text, compact):
     """One closed question in one line: the real destinations, the options, the consequence."""
     shown = {}
     labels = compact["labels"].get(slot["key"], [])
+    indicated = compact.get("indicated", {}).get(slot["key"])
+    if indicated:
+        return indicated_question(slot, labels, indicated)
     if slot["kind"] == "applicability" and not slot.get("authorization"):
         listed = ", ".join(labels[:4]) + (f" e altri {len(labels) - 4}" if len(labels) > 4
                                           else "")
@@ -1847,6 +1883,29 @@ def compact_question(slot, text, compact):
         label = (labels or [short_form_text(slot.get("label") or "", 60)])[0]
         text = f"Cosa scrivo in «{label}»? Se rinvii, resta vuoto."
     return _one_line(text, 600), shown
+
+
+def indicated_question(slot, labels, indicated):
+    """ADR-28 (v6.1): a decision the request states, missed by the registry, is proposed as
+    already given with the request's own words; the USER confirms it or says otherwise."""
+    said = f"Hai indicato «{_one_line(indicated['quote'], 140)}» nella richiesta iniziale"
+    if slot["kind"] == "choice":
+        options = [short_form_text(o, 60) for o in slot.get("alternatives") or []]
+        n = indicated["option"]
+        text = (f"{said}: confermi l'opzione {n}) {options[n - 1]}? Sì: la scelgo; altrimenti "
+                "indica il numero di un'altra opzione: " + "; ".join(
+                    f"{i}) {o}" for i, o in enumerate(options, 1)) + ".")
+        return _one_line(text, 600), {}
+    clause = short_form_text(slot.get("condition"), 110)
+    listed = ", ".join(labels[:4]) + (f" e altri {len(labels) - 4}" if len(labels) > 4 else "")
+    if listed and any("«" in label for label in labels):
+        consequence, shown = f"Sì: inserisco {listed}; no: restano vuoti.", True
+    elif listed:
+        consequence, shown = f"Sì: compilo {listed}; no: resta vuoto.", True
+    else:
+        consequence, shown = "Sì: lo applico; no: resta escluso.", False
+    text = f"{said}: confermi che vale «{clause}»? {consequence}"
+    return _one_line(text, 600), ({"destinations_shown": True} if shown else {})
 
 
 def compact_message(receipt, slots, pool, compact, exportable_count):
@@ -2788,6 +2847,15 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
 
             data["audit"] = decided(data, place_date.restore_fields(
                 data, extraction.restore_fields(data, data["audit"])))
+            # v6.1 (ADR-28): decisions of the initial request follow the re-derived audit; a
+            # re-anchored choice may mark its option, so the derivation is repeated once.
+            from app.compilation_decision_registry import anchor_initial_receipts
+
+            if (anchor_initial_receipts(data) and data.get("derivation_revision") == 1
+                    and (again := refreshed_audit(db, row, state)) != data["audit"]):
+                data["audit"] = decided(data, place_date.restore_fields(
+                    data, extraction.restore_fields(data, again)))
+                anchor_initial_receipts(data)
             extraction.mark_usable(data, accepted)
             if implied := conversation.imply_label_receipts(data):
                 dialogue["latest_turn"]["implied_labels"] = implied

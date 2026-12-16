@@ -13,6 +13,8 @@ leave every question open.
 
 import json
 import logging
+import re
+import unicodedata
 from typing import Literal
 
 import httpx
@@ -20,7 +22,7 @@ from pydantic import Field, model_validator
 
 from app.config import get_ai_settings
 from app.document_compilation import StrictModel
-from app.generation import GenerationError, request_model_content
+from app.generation import GenerationError, GenerationTruncatedError, request_model_content
 
 logger = logging.getLogger(__name__)
 REGISTRY_SECONDS = 20
@@ -224,21 +226,34 @@ async def register_initial_decisions(data, pool, folder, name="initial-decisions
         body["reasoning_effort"] = "low"
     _save(folder / "request.json", body, settings.api_key)
     by_slot = {q["slot"]: q for q in slots}
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(seconds, connect=5)) as client:
-            raw, _, usage = await request_model_content(client, settings, body, seconds,
-                                                        response_schema=schema)
-        _save(folder / "response.txt", raw, settings.api_key)
-        proposed = [a for a in RegisteredAnswers.model_validate_json(raw.strip()).answers
-                    if a.slot in by_slot and contains_span(message, a.user_quote)
-                    and _kind_of(a) == by_slot[a.slot]["kind"]
-                    and (a.selected_option is None
-                         or a.selected_option <= len(by_slot[a.slot]["field_ids"]))
-                    and (a.value is None or contains_span(a.user_quote, a.value))]
-    except (GenerationError, httpx.HTTPError, ValueError) as exc:
-        logger.warning("Initial decision registry failed: %s", type(exc).__name__)
-        _save(folder / "error.txt", type(exc).__name__, settings.api_key)
-        return Registered()
+    from app.compilation_profile import initial_request as anchored
+
+    # v6.1 (ADR-28): a truncated, late or malformed reading is read once more (a truncation
+    # with twice the budget); a refused call is not repeated. Development runs of 15-16
+    # December 2026: a truncated reading left a choice stated in the request open.
+    attempts = 2 if anchored(data) else 1
+    for attempt in range(1, attempts + 1):
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(seconds, connect=5)) as client:
+                raw, _, usage = await request_model_content(client, settings, body, seconds,
+                                                            response_schema=schema)
+            _save(folder / "response.txt", raw, settings.api_key)
+            proposed = [a for a in RegisteredAnswers.model_validate_json(raw.strip()).answers
+                        if a.slot in by_slot and contains_span(message, a.user_quote)
+                        and _kind_of(a) == by_slot[a.slot]["kind"]
+                        and (a.selected_option is None
+                             or a.selected_option <= len(by_slot[a.slot]["field_ids"]))
+                        and (a.value is None or contains_span(a.user_quote, a.value))]
+            break
+        except (GenerationError, httpx.HTTPError, ValueError) as exc:
+            logger.warning("Initial decision registry failed: %s", type(exc).__name__)
+            _save(folder / ("error.txt" if attempt == 1 else f"error-{attempt}.txt"),
+                  type(exc).__name__, settings.api_key)
+            if attempt == attempts or not _transient(exc):
+                return Registered()
+            if isinstance(exc, GenerationTruncatedError):
+                body["max_tokens"] *= 2
+            _save(folder / f"request-{attempt + 1}.json", body, settings.api_key)
     if len({a.slot for a in proposed}) != len(proposed):
         return Registered()
     accepted, values, checks = Registered(), {}, []
@@ -304,6 +319,12 @@ async def register_initial_decisions(data, pool, folder, name="initial-decisions
     return accepted
 
 
+def _transient(exc):
+    """A reading worth repeating: truncated, late or not in the schema; never a refusal."""
+    return (isinstance(exc, (GenerationTruncatedError, httpx.TimeoutException, ValueError))
+            or isinstance(exc.__cause__, httpx.TimeoutException))
+
+
 def _valid_name(data, layout, cid, value, label):
     """The same checks as a dialogue reply: a bare name, valid for the DOCX position."""
     from app import compilation_sessions as sessions
@@ -315,3 +336,131 @@ def _valid_name(data, layout, cid, value, label):
     checked = sessions.validate_value(layout, {**fields[cid], "id": cid, "label": label},
                                       value, user=True)
     return not checked["validation_codes"] and checked["written_value"] == value
+
+
+def _seen_stands(answers, seen):
+    """The conditions a choice or a value saw are unchanged, or newly confirmed: an exclusion,
+    a deferral or a changed answer still invalidates it (it is asked again, saying why)."""
+    for key, before in (seen or {}).items():
+        now = answers.get("condition:" + key) or {}
+        current = {k: v for k, v in now.items() if k in {"action", "user_quote", "applies"}}
+        if before and current != before:
+            return False
+        if not before and current and current.get("applies") is not True:
+            return False
+    return True
+
+
+def anchor_initial_receipts(data):
+    """ADR-28 (v6.1): a decision read from the initial request follows the current audit.
+
+    The request states a FORM clause or option, never destinations it was shown: its scope is
+    the backend's. When the audit is re-derived (the registry's own receipts change it: the
+    signer becomes the USER's, a chosen option gains its FORM target), the backend scope proof
+    is computed again on the current target, as the registry would compute it now, instead of
+    turning stale and asking the decision again (development runs of 15-16 December 2026:
+    a participation stated in the request asked again as an open question). A receipt whose
+    conditions were later excluded, deferred or changed is not re-anchored.
+    Returns True when a proof or a scope changed."""
+    from app.compilation_profile import initial_request as anchored
+
+    if not anchored(data):
+        return False
+    from app.compilation_scope_review import proof, scope_receipt, target
+
+    audit = data.get("audit") or {}
+    answers = (data.get("dialogue") or {}).get("answers", {})
+    derived = {cid for g in audit.get("choice_groups", {}).values()
+               if g.get("origin") == "FORM_capacity_choice" for cid in g.get("options", {})}
+    changed = False
+    # Conditions first: a choice or a value records the condition receipts it saw.
+    for key in sorted(answers, key=lambda k: not k.startswith("condition:")):
+        receipt = answers[key]
+        if (receipt.get("origin") != "initial_request" or receipt.get("provenance") != "USER"
+                or not receipt.get("scope_validation") or receipt.get("implied_by")):
+            continue
+        ids = list(receipt.get("affected_fields") or [])
+        if key.startswith("condition:"):
+            own = key.removeprefix("condition:")
+            if own not in audit.get("conditions", {}):
+                continue
+            now = [f["candidate_id"] for f in audit.get("fields", [])
+                   if own in f.get("conditions", []) and f["candidate_id"] not in derived
+                   and not any(answers.get("condition:" + c, {}).get("applies") is False
+                               for c in f.get("conditions", []) if c != own)]
+            ids = list(dict.fromkeys([*ids, *now]))
+            stamped = {"affected_fields": ids,
+                       "scope_validation": proof(target(data, key, ids), receipt)} if ids else {}
+        elif not _seen_stands(answers, receipt.get("checked_conditions")):
+            continue
+        elif key.startswith("choice:"):
+            group = audit.get("choice_groups", {}).get(key.removeprefix("choice:"))
+            stamped = scope_receipt(data, key, list(group["options"]), receipt) if group else {}
+        else:
+            stamped = scope_receipt(data, key, ids, receipt) if ids else {}
+        if stamped and any(receipt.get(k) != v for k, v in stamped.items()):
+            receipt.update(stamped, scope_anchor="initial_request")
+            changed = True
+    return changed
+
+
+_STOP = frozenset("""
+alla alle allo agli dalla dalle dallo dagli della delle dello degli nella nelle nello negli
+sulla sulle sullo sugli come anche quale quali questo questa questi queste quello quella
+quelli quelle essere sono ogni loro cui presso tale tali sotto oltre tutti tutte tutto tutta
+nonche ovvero oppure ossia ecc.
+""".split())
+_NEGATION = frozenset({"non", "ne", "senza", "escluso", "esclusa", "esclusi", "escluse"})
+_TOKEN = re.compile(r"[^\W\d_]+", re.UNICODE)
+
+
+def _plain(word):
+    return "".join(c for c in unicodedata.normalize("NFKD", word.lower())
+                   if not unicodedata.combining(c))
+
+
+def _content(text, names=False):
+    """(stem, start, end) of the content words: no function words, no short tokens. With
+    `names`, a capitalized word inside a sentence is part of a name, never of a clause."""
+    words, text = [], str(text or "")
+    for match in _TOKEN.finditer(text):
+        word = _plain(match.group())
+        opening = not text[:match.start()].strip() or text[:match.start()].rstrip()[-1] in ".:;\n"
+        if len(word) >= 4 and word not in _STOP and not (
+                names and match.group()[0].isupper() and not opening):
+            words.append((word[:6], match.start(), match.end()))
+    return words
+
+
+def _pairs(text):
+    stems = [w[0] for w in _content(text)]
+    return {frozenset(p) for p in zip(stems, stems[1:]) if p[0] != p[1]}
+
+
+def indicated_in_request(data, text, others=()):
+    """ADR-28 (v6.1): the literal excerpt of the initial request that states this FORM clause
+    or option, or "".
+
+    Two consecutive content words of the request must be consecutive in `text` and in none of
+    `others` (the other clauses or options it could be confused with), with no negation just
+    before them. Only a proposal to confirm: nothing is registered from it."""
+    message = initial_request(data)
+    own = _pairs(text)
+    if not message or not own:
+        return ""
+    confusable = set().union(*(_pairs(o) for o in others if _plain(o) != _plain(text)))
+    words = _content(message, names=True)
+    for (a, start, _), (b, _, end) in zip(words, words[1:]):
+        pair = frozenset((a, b))
+        if a == b or pair not in own or pair in confusable:
+            continue
+        head = max(message.rfind(mark, 0, start) for mark in (",", ";", ":", "\n", ". "))
+        if _NEGATION & {_plain(w) for w in _TOKEN.findall(message[head + 1:start])}:
+            continue
+        tail = [i for i in (message.find(mark, end) for mark in (",", ";", "\n", ". ")) if i > 0]
+        excerpt = message[head + 1 if head >= 0 else 0:min(tail) if tail else len(message)]
+        excerpt = excerpt.strip(" .;:,\n")
+        if len(excerpt) > 140:
+            excerpt = message[start:end]
+        return excerpt
+    return ""

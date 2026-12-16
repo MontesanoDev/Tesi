@@ -17,14 +17,16 @@ sezioni-2026-11-05 has the flags of the profile measured on 11 December 2026 (se
 before the generic decisions of 14 December 2026 (ADR-17..ADR-21). It keeps the flags, not the
 code: the benchmark-specific rules removed by ADR-21 are gone for every profile, so the measured
 engine is reproduced only from the tag v4-misurato. sezioni-2026-12-14 has the flags of the
-v5-generico engine (tag v5-generico), before the v6 dialogue coverage of 15 December 2026.
+v5-generico engine (tag rilascio/v5-generico), before the v6 dialogue coverage of 15 December
+2026. sezioni-2026-12-15 has the flags of the v6 engine (tag rilascio/v6), before the initial
+request receipts of 16 December 2026 (ADR-28, v6.1).
 """
 
 from __future__ import annotations
 
 import os
 
-PROFILE_NAME = "sezioni-2026-12-15"
+PROFILE_NAME = "sezioni-2026-12-16"
 SECTIONS = {
     "backend_revision": 13,
     "option_authorization_revision": 1,   # V14: assent to printed option clauses.
@@ -55,6 +57,7 @@ SECTIONS = {
     "export_completeness_revision": 1,    # Data above the capacity options depend on none of them.
     "generic_revision": 1,                # Request choices, place/date, clause subject (ADR-17+).
     "dialogue_coverage_revision": 1,      # v6: USER topics asked, branch = choice, per entity.
+    "initial_request_revision": 1,        # v6.1: a decision of the request is not asked again.
 }
 # Earlier canonical profiles, recreated only by the server-side emergency switch.
 NEW_2026_10_30 = {"segment_recovery_revision", "form_clause_revision",
@@ -67,22 +70,27 @@ NEW_2026_11_05 = {"subject_check_revision", "identifier_type_revision", "role_pr
                   "dialogue_state_revision", "export_completeness_revision"}
 NEW_2026_12_14 = {"generic_revision"}
 NEW_2026_12_15 = {"dialogue_coverage_revision"}
+NEW_2026_12_16 = {"initial_request_revision"}
 PREVIOUS = {
     "sezioni-2026-10-24": {k: v for k, v in SECTIONS.items() if k not in {
         "form_option_scope_revision", "text_checkbox_revision", *NEW_2026_10_30,
         *NEW_2026_10_30_R2, *NEW_USER_EXTRACTION, *NEW_2026_11_05, *NEW_2026_12_14,
-        *NEW_2026_12_15}},
+        *NEW_2026_12_15, *NEW_2026_12_16}},
     "sezioni-2026-10-25": {k: v for k, v in SECTIONS.items()
                            if k not in NEW_2026_10_30 | NEW_2026_10_30_R2 | NEW_USER_EXTRACTION
-                           | NEW_2026_11_05 | NEW_2026_12_14 | NEW_2026_12_15},
+                           | NEW_2026_11_05 | NEW_2026_12_14 | NEW_2026_12_15
+                           | NEW_2026_12_16},
     "sezioni-2026-10-30": {k: v for k, v in SECTIONS.items()
                            if k not in NEW_2026_10_30_R2 | NEW_USER_EXTRACTION | NEW_2026_11_05
-                           | NEW_2026_12_14 | NEW_2026_12_15},
+                           | NEW_2026_12_14 | NEW_2026_12_15 | NEW_2026_12_16},
     "sezioni-2026-10-30-r2": {k: v for k, v in SECTIONS.items()
-                              if k not in NEW_2026_11_05 | NEW_2026_12_14 | NEW_2026_12_15},
+                              if k not in NEW_2026_11_05 | NEW_2026_12_14 | NEW_2026_12_15
+                              | NEW_2026_12_16},
     "sezioni-2026-11-05": {k: v for k, v in SECTIONS.items()
-                           if k not in NEW_2026_12_14 | NEW_2026_12_15},
-    "sezioni-2026-12-14": {k: v for k, v in SECTIONS.items() if k not in NEW_2026_12_15}}
+                           if k not in NEW_2026_12_14 | NEW_2026_12_15 | NEW_2026_12_16},
+    "sezioni-2026-12-14": {k: v for k, v in SECTIONS.items()
+                           if k not in NEW_2026_12_15 | NEW_2026_12_16},
+    "sezioni-2026-12-15": {k: v for k, v in SECTIONS.items() if k not in NEW_2026_12_16}}
 
 
 def generic(data):
@@ -97,11 +105,19 @@ def coverage(data):
     return (data or {}).get("dialogue_coverage_revision") == 1
 
 
+def initial_request(data):
+    """ADR-28 (v6.1): a decision the initial request already stated is never asked as an open
+    question again: its receipt follows the re-derived audit, and a decision the registry did
+    not read is proposed as already given."""
+    return (data or {}).get("initial_request_revision") == 1
+
+
 def new_session_flags():
     profile = os.environ.get("MAPI_COMPILATION_PROFILE")
     if profile == "checkbox-testuali-2026-10-26":
         return {**{k: v for k, v in SECTIONS.items()
-                   if k not in NEW_USER_EXTRACTION | NEW_2026_12_14 | NEW_2026_12_15},
+                   if k not in NEW_USER_EXTRACTION | NEW_2026_12_14 | NEW_2026_12_15
+                   | NEW_2026_12_16},
                 "compilation_profile": profile, "text_checkbox_revision": 1}
     if profile == "storico":
         return historical_flags()

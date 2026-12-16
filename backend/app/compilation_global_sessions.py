@@ -902,6 +902,15 @@ async def resolve_global(project_id, session_id, version, field_ids=None):
                     effective_data["dialogue"] = _registered_dialogue({**registered, **more},
                                                                       values)
                     audit = registered_audit(effective_data, layout, project_id, sources)
+                # v6.1 (ADR-28): the receipts follow the audit their own answers derived; a
+                # re-anchored choice may mark its option, so the derivation is repeated (3 at
+                # most). The stored audit is always the derivation of the stored receipts.
+                from app.compilation_decision_registry import anchor_initial_receipts
+
+                for _ in range(3):
+                    if not anchor_initial_receipts({**effective_data, "audit": audit}):
+                        break
+                    audit = registered_audit(effective_data, layout, project_id, sources)
         if audit != effective_data["audit"]:
             _save(root / "effective-audit.json", audit, settings.api_key)
             metadata["review_audit_name"] = "effective-audit.json"
