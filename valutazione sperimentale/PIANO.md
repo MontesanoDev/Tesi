@@ -112,6 +112,12 @@ Decisioni dell'utente del 16 dicembre, prese dopo aver visto le 60 run:
   storico-sviluppo-v1.3.csv storico-sviluppo-2026-12-16-v1.3.csv --uscita
   analisi/sviluppo-2026-12-16`, con v4, v6 e v6.1 affiancate e le run che si aprono richiedendo
   una decisione già data (`apertura.md`).
+- **esito (16/12, sera):** 35 run su 35 esportate, 4,31 $. Con V1.3, macro sui cinque casi
+  comuni: v6.1 − v6 +0,114 [IC +0,040 … +0,197]; v6.1 − v4 +0,061 [+0,033 … +0,088] (sei casi).
+  Run che si aprono con una decisione già data: v4 0/35, v6 10/30, v6.1 5/30 (4 aperte,
+  1 proposta). Da verificare prima di toccare il motore: designazioni di Minervino vuote in 4 run
+  v6.1 su 5 (ricevuta controllata su una condizione poi assente) e condizione derivata «sopra le
+  opzioni» senza ricevuta (Trapani run 1). Il confronto con v6 mescola motore e copione dell'errata.
 
 ## 2. Preparazione (senza run del motore)
 

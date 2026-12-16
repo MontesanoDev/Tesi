@@ -15,13 +15,18 @@ Legge uno o più storici rivalutati (rivaluta.py) e, per ogni run, i file del va
   in cui il sistema dice di non aver registrato o applicato una parte della risposta),
   ripetizioni e argomenti del copione mai chiesti;
 - costi.md: costo (sistema e operatore), token e secondi per run, per versione e caso;
+- f1.md: F1 con equivalenze e F1 rigorosa per versione e caso (media ± ds sulle run
+  esportate) e differenze fra versioni della F1 media con IC 95% (bootstrap percentile, 10.000
+  ricampionamenti delle run di ciascuna versione, seme 20261211; macro sui casi comuni);
 - apertura.md: run che si aprono richiedendo una decisione già data nella richiesta iniziale.
   Si leggono le domande strutturate della prima sintesi del sistema (dialogue/*/result.json
   della sessione, la prima in ordine di tempo). Una domanda di applicabilità, scelta o valore
   è «già data» se la sua chiave è fra le ricevute del registro iniziale della stessa run
   (initial-decisions*/result.json: registrata e poi chiesta di nuovo), o se la sua clausola è
   una di quelle che il registro ha registrato dalla richiesta in un'altra run dello stesso
-  caso (dichiarata ma non colta). «Aperta»: chiesta come scelta aperta; «proposta»: chiesta
+  caso (dichiarata ma non colta), o se è una condizione derivata dal backend («derived_from»
+  nell'audit della sessione, per esempio i dati sopra le opzioni di qualità) da una condizione
+  registrata. «Aperta»: chiesta come scelta aperta; «proposta»: chiesta
   come già indicata («Hai indicato …», v6.1). Sono elencate anche le prime righe di ogni
   apertura, perché la v4 spesso nomina la stessa decisione in prosa senza una domanda.
 
@@ -288,6 +293,75 @@ def costi(righe: list[dict]) -> str:
     return "\n".join(testo) + "\n"
 
 
+RICAMPIONAMENTI, SEME = 10_000, 20261211
+
+
+def _media_ricampionata(rng, valori: list[float]) -> float:
+    return statistics.fmean(rng.choice(valori) for _ in valori)
+
+
+def differenza(a: dict[str, list[float]], b: dict[str, list[float]]):
+    """F1 media di b meno a, macro sui casi comuni, con IC 95% bootstrap percentile."""
+    import random
+
+    casi = [c for c in a if a[c] and b.get(c)]
+    if not casi:
+        return None
+    rng = random.Random(SEME)
+    stima = statistics.fmean(statistics.fmean(b[c]) - statistics.fmean(a[c]) for c in casi)
+    serie = sorted(statistics.fmean(_media_ricampionata(rng, b[c]) - _media_ricampionata(rng, a[c])
+                                    for c in casi) for _ in range(RICAMPIONAMENTI))
+    return stima, serie[int(0.025 * RICAMPIONAMENTI)], serie[int(0.975 * RICAMPIONAMENTI) - 1]
+
+
+def f1_e_differenze(righe: list[dict]) -> str:
+    casi = list(dict.fromkeys(r["caso"] for r in righe))
+    elenco = versioni(righe)
+    valori = defaultdict(lambda: defaultdict(list))
+    rigorose = defaultdict(lambda: defaultdict(list))
+    senza = Counter()
+    for r in righe:
+        if r.get("esito") != "esportata" or _num(r.get("f1")) is None:
+            senza[(r["versione"], r["caso"])] += 1
+            continue
+        valori[r["versione"]][r["caso"]].append(_num(r["f1"]))
+        rigorose[r["versione"]][r["caso"]].append(_num(r.get("f1_rigoroso")) or 0.0)
+    testo = ["# F1 per versione e caso", "",
+             "Media ± deviazione standard sulle run esportate; tra parentesi le run senza export. "
+             "F1 rigorosa: uguaglianza dopo la compressione degli spazi, senza equivalenze.", "",
+             "| Caso | " + " | ".join(f"{v} F1 | {v} F1 rigorosa" for v in elenco) + " |",
+             "|---|" + "---|---|" * len(elenco)]
+    for caso in casi:
+        celle = []
+        for v in elenco:
+            serie, strette = valori[v].get(caso, []), rigorose[v].get(caso, [])
+            extra = f" (+{senza[(v, caso)]} senza export)" if senza[(v, caso)] else ""
+            if not serie and not senza[(v, caso)]:
+                celle += ["·", "·"]
+                continue
+            celle += [(_media_ds(serie) if serie else "–") + f" [n={len(serie)}]{extra}",
+                      _media_ds(strette) if strette else "–"]
+        testo.append(f"| {caso} | " + " | ".join(celle) + " |")
+    testo += ["", "## Differenze della F1 media", "",
+              f"Bootstrap percentile, {RICAMPIONAMENTI} ricampionamenti delle run di ciascuna "
+              f"versione, seme {SEME}. Macro: media delle differenze sui casi esportati da "
+              "entrambe le versioni.", "",
+              "| Confronto | Caso | Differenza | IC 95% |", "|---|---|---|---|"]
+    coppie = [(x, y) for i, x in enumerate(elenco) for y in elenco[i + 1:]]
+    for x, y in coppie:
+        for caso in [*casi, "macro"]:
+            if caso == "macro":
+                esito = differenza(valori[x], valori[y])
+            elif valori[x].get(caso) and valori[y].get(caso):
+                esito = differenza({caso: valori[x][caso]}, {caso: valori[y][caso]})
+            else:
+                continue
+            if esito:
+                stima, basso, alto = esito
+                testo.append(f"| {y} − {x} | {caso} | {stima:+.3f} | {basso:+.3f} … {alto:+.3f} |")
+    return "\n".join(testo) + "\n"
+
+
 def _testo(valore) -> str:
     return " ".join(_parole(str(valore or "")))
 
@@ -333,6 +407,10 @@ def apertura(righe: list[dict]) -> tuple[str, Counter]:
                            key=lambda f: f.stat().st_mtime) if base else []
         prima = json.loads(risultati[0].read_text(encoding="utf-8")) if risultati else {}
         registrate = _registrate(base) if base else {}
+        audit = next((json.loads(f.read_text(encoding="utf-8")) for f in (
+            base / "effective-audit.json", base / "audit.json") if f.is_file()), {}) if base else {}
+        origine = {k: c.get("derived_from") for k, c in (audit.get("conditions") or {}).items()
+                   if c.get("derived_from")}
         trovate = []
         for slot in (prima.get("question") or {}).get("slots", []):
             chiave = slot.get("key", "")
@@ -344,6 +422,10 @@ def apertura(righe: list[dict]) -> tuple[str, Counter]:
             clausola = _clausola(chiave, slot)
             if not motivo and clausola and (chiave.split(":")[0], clausola) in note[r["caso"]]:
                 motivo = "registrata in un'altra run"
+            derivate = [origine.get(c) for c in slot.get("condition_ids")
+                        or [chiave.removeprefix("condition:")]]
+            if not motivo and any(d and "condition:" + d in registrate for d in derivate):
+                motivo = "derivata da una condizione registrata"
             if motivo:
                 modo = "proposta" if slot.get("question", "").startswith("Hai indicato") \
                     else "aperta"
@@ -404,6 +486,7 @@ def main(argv=None) -> int:
     (uscita / "dialogo.md").write_text(dialogo(righe), encoding="utf-8")
     (uscita / "costi.md").write_text(costi(righe), encoding="utf-8")
     (uscita / "apertura.md").write_text(apertura(righe)[0], encoding="utf-8")
+    (uscita / "f1.md").write_text(f1_e_differenze(righe), encoding="utf-8")
     print(f"{len(righe)} run → {uscita}")
     return 0
 
