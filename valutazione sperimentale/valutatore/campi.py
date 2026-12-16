@@ -109,12 +109,88 @@ def _cifre(testo: str, prefissi: list[str]) -> str:
     return cifre
 
 
+# Errata V1.3 (16 dicembre 2026): una designazione è corretta con la persona attesa e tutte e
+# sole le sue attività; titoli, ordine e connettivi sono liberi. Connettivi: articoli,
+# preposizioni semplici e articolate, congiunzioni e «anche». Il nome della persona conserva
+# le maiuscole; attività e connettivi no, perché l'ordine libero sposta l'iniziale di frase.
+_CONNETTIVI = frozenset("""
+per e ed o od nonche nonché anche oltre sia che come quale quali di del dello della dei degli
+delle dell a ad al allo alla ai agli alle all da dal dallo dalla dai dagli dalle dall in nel
+nello nella nei negli nelle nell con su sul sullo sulla sui sugli sulle sull il lo la i gli
+le l un uno una un'
+""".split())
+_TITOLI = frozenset({"ing", "arch", "dott", "dottssa", "dottoressa", "geom", "avv", "prof",
+                     "sig", "sigra", "per", "ind", "p"})
+_PAROLA = re.compile(r"[^\W_]+", re.UNICODE)
+
+
+def _sequenza(testo: str) -> list[str]:
+    return _PAROLA.findall(testo.replace("’", "'"))
+
+
+def _trova(parole: list[str], cercate: list[str], usate: set[int], maiuscole: bool) -> bool:
+    """Segna la prima occorrenza libera di `cercate` (parole consecutive) in `parole`."""
+    def uguali(a, b):
+        return a == b if maiuscole else a.casefold() == b.casefold()
+    n = len(cercate)
+    for i in range(len(parole) - n + 1):
+        if not usate & set(range(i, i + n)) and all(
+                uguali(parole[i + k], cercate[k]) for k in range(n)):
+            usate.update(range(i, i + n))
+            return True
+    return False
+
+
+def _connettivo(parola: str) -> bool:
+    return parola.casefold() in _CONNETTIVI or parola.casefold().rstrip(".") in _TITOLI
+
+
+def _designazione_esatta(parole: list[str], voce: dict) -> bool:
+    usate: set[int] = set()
+    if not _trova(parole, _sequenza(voce["persona"]), usate, maiuscole=True):
+        return False
+    if not all(_trova(parole, _sequenza(a), usate, maiuscole=False) for a in voce["attivita"]):
+        return False
+    return all(_connettivo(p) for i, p in enumerate(parole) if i not in usate)
+
+
+def designazione(sistema: str, voci: list[dict]) -> bool:
+    """Persone attese con tutte e sole le loro attività (errata V1.3).
+
+    Con più persone il testo si divide per persona: dal nome al nome seguente, oppure (ordine
+    libero) dal nome precedente al nome; ogni parte contiene la sua persona e tutte e sole
+    le sue attività, il resto sono connettivi."""
+    parole = _sequenza(sistema)
+    if len(voci) == 1:
+        return _designazione_esatta(parole, voci[0])
+    posti = []
+    for voce in voci:
+        nome = _sequenza(voce["persona"])
+        trovati = [i for i in range(len(parole) - len(nome) + 1)
+                   if parole[i:i + len(nome)] == nome]
+        if len(trovati) != 1:
+            return False
+        posti.append((trovati[0], trovati[0] + len(nome)))
+    ordine = sorted(range(len(voci)), key=lambda k: posti[k][0])
+    inizi = [posti[k][0] for k in ordine] + [len(parole)]
+    fini = [0] + [posti[k][1] for k in ordine]
+    nome_prima = all(_connettivo(p) for p in parole[:inizi[0]]) and all(
+        _designazione_esatta(parole[inizi[j]:inizi[j + 1]], voci[k])
+        for j, k in enumerate(ordine))
+    nome_dopo = all(_connettivo(p) for p in parole[fini[-1]:]) and all(
+        _designazione_esatta(parole[fini[j]:fini[j + 1]], voci[k])
+        for j, k in enumerate(ordine))
+    return nome_prima or nome_dopo
+
+
 def dichiarate(sistema: str, atteso: str, campo: dict) -> str | None:
     """Alternative che il gold dichiara per il singolo campo (file delle equivalenze)."""
     regole = (campo.get("equivalences") or {}).get("dichiarate") or {}
     s = _spazi(sistema)
     if any(s == _spazi(alternativa) for alternativa in regole.get("alternative", [])):
         return "alternativa dichiarata"
+    if regole.get("designazione") and designazione(s, regole["designazione"]):
+        return "designazione"
     if regole.get("ordine_libero"):
         facoltative = set(regole.get("parole_facoltative", []))
         if _parole(s, facoltative) == _parole(_spazi(atteso), facoltative):

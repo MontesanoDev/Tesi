@@ -49,3 +49,44 @@ def test_checkbox_dei_gold_sul_catalogo():
     # Senza il file delle equivalenze «Lecce» resta un errore.
     senza = campi.valuta(gold, allineamento, report)
     assert senza["campi"][2]["esito"] == "errato"
+
+
+# Errata V1.3: persona attesa con tutte e sole le sue attività; titoli, ordine, connettivi liberi.
+# Nomi e attività inventati per il test.
+
+def _designazione(voci):
+    return _campo({"designazione": voci}, label="Professionisti incaricati")
+
+
+def test_designazione_di_una_persona():
+    campo = _designazione([{"persona": "Carla Russo", "attivita": ["rilievi topografici",
+                                                                     "collaudo"]}])
+    atteso = "Geom. Carla Russo — rilievi topografici e collaudo."
+    for scritto in ["Carla Russo per rilievi topografici e collaudo",
+                    "Collaudo e rilievi topografici: Geom. Carla Russo",
+                    "Carla Russo anche del collaudo e dei rilievi topografici"]:
+        assert campi.equivalenti(scritto, atteso, campo) == "designazione", scritto
+    for scritto in ["Carla Russo",                                      # attività mancante
+                    "Carla Russo per rilievi topografici",              # attività mancante
+                    "Carla Russo per rilievi topografici, collaudo e direzione lavori",  # in più
+                    "Carla Rossi per rilievi topografici e collaudo",   # persona diversa
+                    "carla russo per rilievi topografici e collaudo"]:  # il nome resta com'è
+        assert campi.equivalenti(scritto, atteso, campo) is None, scritto
+
+
+def test_designazione_di_piu_persone_con_le_proprie_attivita():
+    campo = _designazione([
+        {"persona": "Carla Russo", "attivita": ["rilievi topografici"]},
+        {"persona": "Marco Villa", "attivita": ["impianti elettrici", "collaudo"]}])
+    atteso = ("Geom. Carla Russo — rilievi topografici; Ing. Marco Villa — impianti elettrici "
+              "e collaudo.")
+    for scritto in ["Carla Russo per rilievi topografici, Marco Villa per impianti elettrici "
+                    "e collaudo",
+                    "Marco Villa: collaudo e impianti elettrici; Carla Russo: rilievi topografici",
+                    "rilievi topografici: Carla Russo; impianti elettrici e collaudo: Marco Villa"]:
+        assert campi.equivalenti(scritto, atteso, campo) == "designazione", scritto
+    for scritto in ["Carla Russo per impianti elettrici e collaudo, Marco Villa per rilievi "
+                    "topografici",                                      # attività scambiate
+                    "Carla Russo per rilievi topografici",              # persona mancante
+                    "Carla Russo per rilievi topografici, Marco Villa per impianti elettrici"]:
+        assert campi.equivalenti(scritto, atteso, campo) is None, scritto

@@ -40,6 +40,7 @@ def main() -> int:
     p.add_argument("--run", type=int)
     p.add_argument("--nota", default="")
     p.add_argument("--etichetta", action="append")
+    p.add_argument("--storico", help="file dello storico (predefinito: storico.csv)")
     a = p.parse_args()
     caso, cartella, dati = carica(a.caso), Path(a.cartella), Path(a.dati)
     esecuzione = json.loads((cartella / "esecuzione.json").read_text(encoding="utf-8"))
@@ -61,7 +62,7 @@ def main() -> int:
              "codice_app": esecuzione["codice_app"]["sha256_backend_app"][:12]}
     voce["provider"] = voce["provider"] or esecuzione["modello_usato"]["provider"]
     voce["modello"] = voce["modello"] or esecuzione["modello_usato"]["modello"]
-    if aggiungi([voce]):
+    if aggiungi([voce], Path(a.storico) if a.storico else None):
         print(f"Sessione {consumo['sessione'][:8]} già nello storico.")
         return 1
     print(f"Storico: {caso.id} run {a.run} {voce['esito']}; F1 {voce['f1'] or '–'}, "

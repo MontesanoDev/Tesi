@@ -17,8 +17,11 @@ che descrivono un errore (CF del firmatario, REA scambiato per Registro Imprese)
 servono come regola: il confronto rigoroso le conta già come errori. Le date sono già
 coperte dalla regola generale del valutatore.
 
-    uv run python laboratorio/prepara_gold_benchmark.py
+    uv run python laboratorio/prepara_gold_benchmark.py [caso ...]
     uv run python laboratorio/errata_v11.py
+
+Catanzaro e Minervino V2 sono stati aggiunti il 15 dicembre 2026, prima della loro prima
+esecuzione nel laboratorio.
 """
 
 import hashlib
@@ -43,6 +46,8 @@ HASH_MAPI = {
     "visura-mapi-ingegneria-simulata.pdf":
         "74edda8cd65ef67e50c2195cdd6059114115aa47b5bc595b37fa6de962ce52aa",
     "integrazione-company.md": "4817c4f567e04e183a90cfc59f15d2e5a5105925ff674536e83531218ed04507",
+    "progettazione-opere-pubbliche.txt":
+        "21340bc17677bde1118df2eeeeb36652c87303b14c2c9e606a83a3d36be4cf33",
 }
 
 CASI = {
@@ -87,6 +92,46 @@ CASI = {
                         "alternative": ["01234567890"]},
         },
     },
+    "catanzaro-v1": {
+        "preparato": "2026-12-15",
+        "titolo": "Benchmark Catanzaro V1",
+        "descrizione": "Allegato 1, Fondazione UMG di Catanzaro (DL e CSE); azienda sintetica "
+                       "Mapi Ingegneria. Gold dell'11 dicembre 2026.",
+        "bando": [("P01", BANDI / "catanzaro-dl-cse/originali/bando.pdf", "bando.pdf"),
+                  ("P02", BANDI / "catanzaro-dl-cse/originali/disciplinare.pdf",
+                   "disciplinare.pdf")],
+        # Preparato il 15 dicembre 2026, prima della prima esecuzione. Le note che descrivono
+        # un errore (t0.r11.c1, t25.r3.c1, t41.r1.c2) non sono regole.
+        "equivalenze": {
+            "t0.r1.c1": {"nota": "Ordine e formato della data liberi.", "ordine_libero": True},
+            "t0.r3.c1": {
+                "nota": "Accettati «legale rappresentante», «amministratore unico e legale "
+                        "rappresentante».",
+                "alternative": ["legale rappresentante",
+                                "amministratore unico e legale rappresentante"]},
+            "t0.r6.c1": {"nota": "Accettati «S.r.l.» e la grafia senza accenti delle fonti.",
+                         "alternative": ["S.r.l.", "Societa a responsabilita limitata"]},
+            "t25.r4.c1": {"nota": "Accettato «S.r.l.».", "alternative": ["S.r.l."]},
+            "t26.r4.c1": {"nota": "Accettato «8421, sezione A».",
+                          "alternative": ["8421, sezione A"]},
+        },
+    },
+    "minervino-v2": {
+        "preparato": "2026-12-15",
+        "titolo": "Benchmark Minervino V2",
+        "descrizione": "Domanda di iscrizione all'elenco professionisti del Comune di Minervino "
+                       "di Lecce; azienda sintetica Mapi Ingegneria. Gold V2 dell'11 dicembre "
+                       "2026 (senza le celle delle preferenze).",
+        # Stesse cinque fonti della V1 (modulo, richiesta e copione identici): le tre schede
+        # MAPI, la fonte generale G01 e l'avviso come P01.
+        "globali_extra": [("G01", "progettazione-opere-pubbliche.txt", "general",
+                           "general_distractor")],
+        "bando": [("P01", PACCHETTO / "minervino-v2/avviso.pdf", "avviso.pdf")],
+        # Nessuna regola: le note del gold V2 rientrano nella policy di equivalenza del gold
+        # (titoli facoltativi, date equivalenti, Bari/BA nel campo provincia), già applicata
+        # dal valutatore come per la V1.
+        "equivalenze": {},
+    },
     "trapani-v1": {
         "titolo": "Benchmark Trapani V1",
         "descrizione": "Manifestazione di interesse «Trapani Green» del Comune di Trapani; "
@@ -130,6 +175,12 @@ def prepara(caso_id: str, voce: dict) -> None:
         sorgenti.append({"id": sid, "path": f"fonti/{nome}", "role": "SOURCE", "scope": "global",
                          "category": categoria, "name": nome, "sha256": HASH_MAPI[nome],
                          "use": "company_facts"})
+    for sid, nome, categoria, uso in voce.get("globali_extra", []):
+        assert sha256(MAPI / nome) == HASH_MAPI[nome], nome
+        shutil.copy2(MAPI / nome, fonti / nome)
+        sorgenti.append({"id": sid, "path": f"fonti/{nome}", "role": "SOURCE", "scope": "global",
+                         "category": categoria, "name": nome, "sha256": HASH_MAPI[nome],
+                         "use": uso})
     for sid, originale, nome in voce["bando"]:
         shutil.copy2(originale, fonti / nome)
         sorgenti.append({"id": sid, "path": f"fonti/{nome}", "role": "SOURCE",
@@ -143,7 +194,7 @@ def prepara(caso_id: str, voce: dict) -> None:
     scrivi(radice / "manifest.json", {
         "schema": "gold-benchmark-manifest-v1",
         "project_id": gold["project_id"],
-        "prepared_at": "2026-12-11",
+        "prepared_at": voce.get("preparato", "2026-12-11"),
         "reference_date": gold["reference_date"],
         "form": "modulo.docx",
         "sources": "sources.json",
@@ -192,5 +243,9 @@ def prepara(caso_id: str, voce: dict) -> None:
 
 
 if __name__ == "__main__":
-    for caso_id, voce in CASI.items():
-        prepara(caso_id, voce)
+    import sys
+
+    # Senza argomenti prepara tutti i casi; con argomenti solo quelli indicati.
+    scelti = sys.argv[1:] or list(CASI)
+    for caso_id in scelti:
+        prepara(caso_id, CASI[caso_id])

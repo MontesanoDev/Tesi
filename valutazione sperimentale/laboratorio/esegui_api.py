@@ -21,6 +21,11 @@ Dalla cartella «valutazione sperimentale», con l'ambiente del backend:
 
     ../backend/.venv/bin/python laboratorio/esegui_api.py --caso casi/craa-v1.json \\
         --serie baseline --run 1 --nota "codice di partenza"
+
+Con LAB_BACKEND=<cartella backend di un worktree> il motore è quello del worktree (per
+esempio un tag di rilascio); dati delle esecuzioni, chiave e valutatore restano quelli del
+repository. Con --impronta la run si rifiuta se l'impronta del codice del motore non inizia
+con quella attesa. Con --storico la riga va in quel file invece che in storico.csv.
 """
 
 import argparse
@@ -40,8 +45,9 @@ from urllib.parse import urlsplit
 
 CARTELLA = Path(__file__).resolve().parents[1]
 REPO = CARTELLA.parent
-BACKEND = REPO / "backend"
-ORDINARIO = BACKEND / "data" / "mapi.db"
+BACKEND = Path(os.environ.get("LAB_BACKEND") or REPO / "backend").resolve()
+ORDINARIO = REPO / "backend" / "data" / "mapi.db"
+DATI_VALUTAZIONE = REPO / "backend" / "data" / "valutazione"
 PYTHON_VALUTATORE = CARTELLA / ".venv" / "bin" / "python"
 sys.path.insert(0, str(BACKEND))
 sys.path.insert(0, str(CARTELLA))
@@ -68,10 +74,12 @@ def codice_app() -> dict:
     for p in file:
         h.update(str(p.relative_to(BACKEND)).encode())
         h.update(p.read_bytes())
-    git = lambda *a: subprocess.run(["git", "-C", str(REPO), *a], capture_output=True,  # noqa: E731
-                                     text=True, check=False).stdout.strip()
+    git = lambda *a: subprocess.run(["git", "-C", str(BACKEND.parent), *a],  # noqa: E731
+                                     capture_output=True, text=True, check=False).stdout.strip()
     return {"sha256_backend_app": h.hexdigest(), "file": len(file),
-            "commit": git("rev-parse", "HEAD"), "branch": git("rev-parse", "--abbrev-ref", "HEAD")}
+            "commit": git("rev-parse", "HEAD"), "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "tag": git("tag", "--points-at", "HEAD").replace("\n", " "),
+            "cartella": str(BACKEND.parent)}
 
 
 def profilo_deepseek():
@@ -118,12 +126,16 @@ confermare l'export della bozza, si è fermato, oppure se nessuna voce corrispon
 Rispondi in JSON: {{"voci": ["id", ...], "motivo": "breve"}}."""
 
 
-async def operatore(profilo, copione, messaggio_sistema, gia_inviate):
+async def operatore(profilo, copione, messaggio_sistema, gia_inviate, richiesta=""):
     voci = [*copione.get("answers", []), *copione.get("clarifications", [])]
     export = copione["export"]["id"]
     elenco = "\n".join(f"- id {v['id']}: quando: {v['when']}" for v in voci)
     elenco += f"\n- id {export}: quando: {copione['export']['when']}"
-    utente = (f"Voci del copione:\n{elenco}\n\nVoci già inviate (con quante volte): "
+    # Copione con l'errata del 16/12/2026: la voce «decisione già comunicata» si riconosce solo
+    # sapendo che cosa diceva la richiesta iniziale, che l'operatore ha già inviato.
+    inviata = (f"Richiesta iniziale che hai già inviato:\n<<<\n{richiesta}\n>>>\n\n"
+               if copione.get("errata") and richiesta else "")
+    utente = (f"Voci del copione:\n{elenco}\n\n{inviata}Voci già inviate (con quante volte): "
               f"{json.dumps(gia_inviate, ensure_ascii=False)}\n\n"
               f"Messaggio del sistema:\n<<<\n{messaggio_sistema}\n>>>")
     testo, usage = await chiama(profilo, [
@@ -156,9 +168,13 @@ async def esegui(argomenti) -> int:
     richiesta = caso.richiesta_iniziale.read_text(encoding="utf-8").strip()
     nome = f"{caso.id}-run{argomenti.run}"
     cartella = CARTELLA / "esecuzioni" / f"serie-{argomenti.serie}" / nome
-    dati = BACKEND / "data" / "valutazione" / argomenti.serie / nome
+    dati = DATI_VALUTAZIONE / argomenti.serie / nome
     if cartella.exists() or dati.exists():
         raise SystemExit(f"Esecuzione già presente: {cartella} o {dati}")
+    impronta = codice_app()["sha256_backend_app"]
+    if argomenti.impronta and not impronta.startswith(argomenti.impronta):
+        raise SystemExit(f"Impronta del motore {impronta[:12]} diversa da quella attesa "
+                         f"{argomenti.impronta} ({BACKEND})")
 
     profilo = profilo_deepseek()
     if argomenti.modello:
@@ -178,7 +194,8 @@ async def esegui(argomenti) -> int:
 
     init_database()
     save_settings(RetrievalInput(backend="fts5"))
-    ambiente = {"esecuzione": nome, "inizio": datetime.now().astimezone().isoformat(timespec="seconds"),
+    ambiente = {"esecuzione": nome,
+                "inizio": datetime.now().astimezone().isoformat(timespec="seconds"),
                 "codice_app": codice_app(),
                 "modello_usato": {"provider": profilo.provider, "indirizzo": profilo.base_url,
                                   "modello": profilo.model,
@@ -268,7 +285,8 @@ async def esegui(argomenti) -> int:
             dialogo = (stato.get("global_compilation") or {}).get("dialogue") or {}
             messaggio = dialogo.get("message") or ""
             testo_sistema = "\n\n".join(t for t in dict.fromkeys([ultimo_testo, messaggio]) if t)
-            ids, testo, motivo, usage = await operatore(profilo, copione, testo_sistema, inviate)
+            ids, testo, motivo, usage = await operatore(profilo, copione, testo_sistema, inviate,
+                                                       richiesta)
             operatore_usage.append(usage)
             for i in ids:
                 inviate[i] = inviate.get(i, 0) + 1
@@ -306,6 +324,7 @@ async def esegui(argomenti) -> int:
                     "--caso", argomenti.caso, "--dati", str(dati), "--sessione", sid,
                     "--serie", argomenti.serie, "--run", str(argomenti.run),
                     "--nota", argomenti.nota, "--cartella", str(cartella),
+                    *(["--storico", argomenti.storico] if argomenti.storico else []),
                     *sum((["--etichetta", e] for e in argomenti.etichetta or []), [])],
                    cwd=CARTELLA, check=True)
     return 0 if esito == "esportata" else 1
@@ -321,6 +340,8 @@ def main() -> int:
     parser.add_argument("--etichetta", action="append", metavar="CHIAVE=VALORE")
     parser.add_argument("--max-turni", type=int, default=8)
     parser.add_argument("--modello", help="modello DeepSeek diverso da quello del profilo")
+    parser.add_argument("--impronta", help="prefisso atteso dell'impronta di backend/app")
+    parser.add_argument("--storico", help="file dello storico (predefinito: storico.csv)")
     return asyncio.run(esegui(parser.parse_args()))
 
 

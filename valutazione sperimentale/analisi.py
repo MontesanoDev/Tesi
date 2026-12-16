@@ -13,6 +13,9 @@ Convenzione: precision non definita (il sistema non scrive nulla) è «–» nel
 fuori dalle statistiche della precision (si riporta quante run la hanno); F1 di quelle run
 vale 0 se il gold aveva valori da scrivere ed entra nelle medie.
 
+Indebiti e vuoti rispettati: media ± deviazione standard per run (vuoti rispettati come quota
+dei vuoti attesi). Run senza export: contate a parte («senza export») e fuori dalle medie.
+
 Solo libreria standard. Dalla cartella «valutazione sperimentale»:
 
     uv run python analisi.py [--equivalenze V1.1] [--storico storico-v1.1.csv]
@@ -25,7 +28,7 @@ import statistics
 from pathlib import Path
 
 CARTELLA = Path(__file__).resolve().parent
-MISURE = ("f1", "precision", "recall", "bleu_campi", "chrf_campi")
+MISURE = ("f1", "precision", "recall", "bleu_campi", "chrf_campi", "indebiti", "vuoti_quota")
 RICAMPIONAMENTI, SEME, N_MINIMO = 10_000, 20261211, 3
 
 
@@ -62,8 +65,15 @@ def bootstrap(per_caso: dict[str, list[float]]) -> tuple[float, float] | None:
     return stime[int(0.025 * RICAMPIONAMENTI)], stime[int(0.975 * RICAMPIONAMENTI) - 1]
 
 
+def _quota_vuoti(riga: dict):
+    rispettati, totale = _num(riga.get("vuoti_rispettati")), _num(riga.get("vuoti_totale"))
+    return rispettati / totale if rispettati is not None and totale else None
+
+
 def gruppo(serie: str, caso: str, righe: list[dict], casi: list[str]) -> dict:
-    voce = {"serie": serie, "caso": caso, "n_run": len(righe),
+    senza_export = sum(1 for r in righe if r.get("esito") != "esportata")
+    righe = [r | {"vuoti_quota": _quota_vuoti(r)} for r in righe if r.get("esito") == "esportata"]
+    voce = {"serie": serie, "caso": caso, "n_run": len(righe), "senza_export": senza_export,
             "n_casi": len({r["caso"] for r in righe})}
     for misura in MISURE:
         valori = [v for r in righe if (v := _num(r.get(misura))) is not None]
@@ -72,12 +82,13 @@ def gruppo(serie: str, caso: str, righe: list[dict], casi: list[str]) -> dict:
     voce["tp"], voce["fp"], voce["fn"], voce["f1_micro"] = micro(righe)
     per_caso = {c: [_num(r["f1"]) or 0.0 for r in righe if r["caso"] == c] for c in casi
                 if any(r["caso"] == c for r in righe)}
-    voce["f1_macro"] = statistics.fmean(statistics.fmean(v) for v in per_caso.values())
+    voce["f1_macro"] = (statistics.fmean(statistics.fmean(v) for v in per_caso.values())
+                        if per_caso else None)
     intervallo = bootstrap(per_caso)
     voce["f1_ic95_inf"], voce["f1_ic95_sup"] = intervallo or (None, None)
     for chiave, colonna in (("costo_medio_usd", "costo_usd"), ("token_medi", "token_totali"),
                             ("secondi_medi", "secondi_totali")):
-        voce[chiave] = statistics.fmean(_num(r[colonna]) or 0 for r in righe)
+        voce[chiave] = statistics.fmean(_num(r[colonna]) or 0 for r in righe) if righe else None
     voce["errati"] = sum(int(_num(r.get("errati")) or 0) for r in righe)
     voce["indebiti"] = sum(int(_num(r.get("indebiti")) or 0) for r in righe)
     voce["run_in_parallelo"] = sum(1 for r in righe if r.get("in_parallelo") == "sì")
@@ -99,22 +110,31 @@ def tabella_md(voci: list[dict], equivalenze: str, origine: str) -> str:
         f"{N_MINIMO} run per caso. Precision «–»: il sistema non ha scritto nulla (n run tra "
         "parentesi quadre). † tempi non confrontabili: run sovrapposte nel tempo.", "",
         "| Serie | Caso | n | F1 media ± ds | F1 mediana [min–max] | F1 micro | F1 macro "
-        "| IC 95% F1 | Precision | Recall | BLEU campi | chrF campi | Errati | Indebiti "
-        "| $ medio | Token medi | Secondi medi |",
-        "|" + "---|" * 17,
+        "| IC 95% F1 | Precision ± ds | Recall ± ds | Indebiti ± ds | Vuoti rispettati ± ds "
+        "| BLEU campi | chrF campi | Errati | $ medio | Token medi | Secondi medi |",
+        "|" + "---|" * 18,
     ]
     for v in voci:
         ic = (f"{_f(v['f1_ic95_inf'])}–{_f(v['f1_ic95_sup'])}"
               if v["f1_ic95_inf"] is not None else "–")
-        p = _f(v["precision_media"]) + (f" [{v['precision_non_definita']} –]"
-                                        if v["precision_non_definita"] else "")
+        p = f"{_f(v['precision_media'])} ± {_f(v['precision_dev_std'])}" + (
+            f" [{v['precision_non_definita']} –]" if v["precision_non_definita"] else "")
+        n = f"{v['n_run']}" + (f" (+{v['senza_export']} senza export)"
+                               if v["senza_export"] else "")
+        ds = v["vuoti_quota_dev_std"]
+        quota = "–" if v["vuoti_quota_media"] is None else (
+            f"{100 * v['vuoti_quota_media']:.1f}% ± "
+            + ("–" if ds is None else f"{100 * ds:.1f}"))
         righe.append(
-            f"| {v['serie']} | {v['caso']} | {v['n_run']} "
+            f"| {v['serie']} | {v['caso']} | {n} "
             f"| {_f(v['f1_media'])} ± {_f(v['f1_dev_std'])} "
             f"| {_f(v['f1_mediana'])} [{_f(v['f1_min'])}–{_f(v['f1_max'])}] "
             f"| {_f(v['f1_micro'])} | {_f(v['f1_macro']) if v['caso'] == 'tutti' else '–'} "
-            f"| {ic} | {p} | {_f(v['recall_media'])} | {_f(v['bleu_campi_media'], 1)} "
-            f"| {_f(v['chrf_campi_media'], 1)} | {v['errati']} | {v['indebiti']} "
+            f"| {ic} | {p} "
+            f"| {_f(v['recall_media'])} ± {_f(v['recall_dev_std'])} "
+            f"| {_f(v['indebiti_media'], 1)} ± {_f(v['indebiti_dev_std'], 1)} | {quota} "
+            f"| {_f(v['bleu_campi_media'], 1)} "
+            f"| {_f(v['chrf_campi_media'], 1)} | {v['errati']} "
             f"| {_f(v['costo_medio_usd'], 4)} | {_f(v['token_medi'], 0)} "
             f"| {_f(v['secondi_medi'], 0)}{'' if v['tempi_confrontabili'] == 'sì' else ' †'} |")
     return "\n".join(righe) + "\n"
