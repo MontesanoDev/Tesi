@@ -49,7 +49,7 @@ from pathlib import Path
 
 CARTELLA = Path(__file__).resolve().parents[1]
 USCITA = CARTELLA / "analisi" / "sviluppo-2026-12-15"
-ORDINE = ["v4", "v6", "v6.1"]
+ORDINE = ["v4", "v6", "v6.1", "v6.2"]
 GRUPPI = ["firmatario", "societa", "ruoli", "designazioni", "caselle", "luogo_data", "altro"]
 CONTEGGI = {"corretto": ("tp",), "errato": ("fp", "fn"), "mancante": ("fn",),
             "indebito": ("fp",), "vuoto_corretto": ()}

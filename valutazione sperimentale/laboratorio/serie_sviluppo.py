@@ -3,8 +3,9 @@
 Giro 2026-12-15 (predefinito per riprodurre le run già fatte): sei casi di sviluppo,
 v4-misurato contro rilascio/v6, 60 run. Giro 2026-12-16: rilascio/v6.1 su Minervino V2,
 Trapani, CRAA, Cesano, Bella e Catanzaro solo bando, più v4-misurato sul solo Catanzaro solo
-bando (35 run), tetto 6 USD, copione con l'errata del 16 dicembre. Ogni run è un'esecuzione di
-esegui_api.py con il motore del worktree del tag (LAB_BACKEND) e il controllo
+bando (35 run), tetto 6 USD, copione con l'errata del 16 dicembre. Giro 2026-12-17:
+rilascio/v6.2 sugli stessi sei casi (30 run), tetto 6 USD, stesso copione. Ogni run è
+un'esecuzione di esegui_api.py con il motore del worktree del tag (LAB_BACKEND) e il controllo
 dell'impronta: una run con codice diverso da quello del tag non parte.
 
 Ordine: per ogni giro (run 1…5) i casi ruotano di una posizione e, caso per caso, il
@@ -19,7 +20,7 @@ può rilanciare dopo un'interruzione.
 Dalla cartella «valutazione sperimentale»:
 
     /home/montesano/tesi/backend/.venv/bin/python laboratorio/serie_sviluppo.py \
-        [--giro 2026-12-16] [--prova]
+        [--giro 2026-12-16|2026-12-17] [--prova]
 
 Con --prova stampa solo l'ordine delle run. Prima di ogni run, oltre al tetto, la serie si
 ferma se la spesa più la run più cara vista finora lo supererebbe.
@@ -52,6 +53,8 @@ VERSIONI = {
            "impronta": "5f5087a34b76", "tag": "rilascio/v6"},
     "v6.1": {"serie": "sviluppo-v6.1", "backend": "/home/montesano/tesi-rilascio-v6.1/backend",
              "impronta": "f8cb5dfb0e6b", "tag": "rilascio/v6.1"},
+    "v6.2": {"serie": "sviluppo-v6.2", "backend": "/home/montesano/tesi-rilascio-v6.2/backend",
+             "impronta": "87e72a7e4f76", "tag": "rilascio/v6.2"},
 }
 GIRI = {
     "2026-12-15": {
@@ -68,6 +71,13 @@ GIRI = {
                  "bella-v1": ["v6.1"]},
         "nota": "sviluppo 16/12/2026: rilascio/v6.1 (e v4-misurato su Catanzaro solo bando), "
                 "5 run per caso in sequenza, copione con errata 2026-12-16"},
+    "2026-12-17": {
+        "storico": "storico-sviluppo-2026-12-17.csv", "registro": "sviluppo-2026-12-17.log",
+        "tetto": 6.0,
+        "casi": {c: ["v6.2"] for c in ["minervino-v2", "catanzaro-v1-solo-bando", "trapani-v1",
+                                      "craa-v1", "cesano-v1", "bella-v1"]},
+        "nota": "sviluppo 17/12/2026: rilascio/v6.2, 5 run per caso in sequenza, copione con "
+                "errata 2026-12-16"},
 }
 GIRO = GIRI["2026-12-15"]
 STORICO = CARTELLA / GIRO["storico"]
