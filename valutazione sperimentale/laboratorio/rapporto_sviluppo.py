@@ -18,6 +18,7 @@ Legge uno o più storici rivalutati (rivaluta.py) e, per ogni run, i file del va
 - f1.md: F1 con equivalenze e F1 rigorosa per versione e caso (media ± ds sulle run
   esportate) e differenze fra versioni della F1 media con IC 95% (bootstrap percentile, 10.000
   ricampionamenti delle run di ciascuna versione, seme 20261211; macro sui casi comuni);
+- scelta.md (con --scelta A B): la regola di scelta di v6-finale di PIANO.md applicata;
 - apertura.md: run che si aprono richiedendo una decisione già data nella richiesta iniziale.
   Si leggono le domande strutturate della prima sintesi del sistema (dialogue/*/result.json
   della sessione, la prima in ordine di tempo). Una domanda di applicabilità, scelta o valore
@@ -362,6 +363,52 @@ def f1_e_differenze(righe: list[dict]) -> str:
     return "\n".join(testo) + "\n"
 
 
+def scelta(righe: list[dict], a: str, b: str) -> str:
+    """Regola di scelta di v6-finale fissata in PIANO.md (sezione 1-quater) prima delle run v6.2.
+
+    1. F1 macro sui casi esportati da entrambe le versioni; differenza b − a con IC 95%
+       bootstrap (come in f1.md); se l'IC non contiene lo zero vince la F1 macro più alta;
+    2. altrimenti meno valori indebiti (media per run sulle run esportate di quei casi);
+    3. a parità, la deviazione standard media più bassa (media sui casi della ds della F1).
+    """
+    f1, indebiti = defaultdict(lambda: defaultdict(list)), defaultdict(list)
+    for r in righe:
+        if r.get("esito") == "esportata" and _num(r.get("f1")) is not None:
+            f1[r["versione"]][r["caso"]].append(_num(r["f1"]))
+    casi = [c for c in f1[a] if f1[b].get(c)]
+    for r in righe:
+        if r["versione"] in (a, b) and r["caso"] in casi and r.get("esito") == "esportata":
+            indebiti[r["versione"]].append(_num(r.get("indebiti")) or 0.0)
+    stima, basso, alto = differenza({c: f1[a][c] for c in casi}, {c: f1[b][c] for c in casi})
+    misure = {v: {"macro": statistics.fmean(statistics.fmean(f1[v][c]) for c in casi),
+                  "indebiti": statistics.fmean(indebiti[v]) if indebiti[v] else 0.0,
+                  "ds": statistics.fmean(statistics.stdev(f1[v][c]) if len(f1[v][c]) > 1
+                                         else 0.0 for c in casi)} for v in (a, b)}
+    if basso > 0 or alto < 0:
+        vince, motivo = (b if stima > 0 else a), (
+            f"l'IC della differenza ({basso:+.3f} … {alto:+.3f}) non contiene lo zero: vince "
+            "la F1 macro più alta (passo 1)")
+    elif misure[a]["indebiti"] != misure[b]["indebiti"]:
+        vince = min((a, b), key=lambda v: misure[v]["indebiti"])
+        motivo = (f"l'IC della differenza ({basso:+.3f} … {alto:+.3f}) contiene lo zero: vince "
+                  "la versione con meno valori indebiti (passo 2)")
+    elif misure[a]["ds"] != misure[b]["ds"]:
+        vince = min((a, b), key=lambda v: misure[v]["ds"])
+        motivo = (f"l'IC della differenza ({basso:+.3f} … {alto:+.3f}) contiene lo zero e gli "
+                  "indebiti sono pari: vince la deviazione standard media più bassa (passo 3)")
+    else:
+        vince, motivo = None, "parità su tutti e tre i criteri: la regola non decide"
+    testo = ["# Scelta di v6-finale", "",
+             f"Regola di PIANO.md (sezione 1-quater), fissata prima delle run. Casi: "
+             f"{', '.join(casi)}.", "",
+             "| Versione | F1 macro | Indebiti per run | Ds media della F1 |", "|---|---|---|---|"]
+    testo += [f"| {v} | {m['macro']:.3f} | {m['indebiti']:.2f} | {m['ds']:.3f} |"
+              for v, m in misure.items()]
+    testo += ["", f"Differenza {b} − {a} della F1 macro: {stima:+.3f} (IC 95% {basso:+.3f} … "
+              f"{alto:+.3f}).", "", f"**Esito: {vince or 'nessuna'}** — {motivo}."]
+    return "\n".join(testo) + "\n"
+
+
 def _testo(valore) -> str:
     return " ".join(_parole(str(valore or "")))
 
@@ -471,6 +518,8 @@ def main(argv=None) -> int:
     p.add_argument("--storico", nargs="+", default=[str(CARTELLA / "storico-sviluppo-v1.1.csv")])
     p.add_argument("--equivalenze", default="V1.1")
     p.add_argument("--uscita", default=str(USCITA))
+    p.add_argument("--scelta", nargs=2, metavar=("A", "B"),
+                   help="applica la regola di scelta di v6-finale tra le versioni A e B")
     a = p.parse_args(argv)
     righe = leggi([Path(x) for x in a.storico], a.equivalenze)
     uscita = Path(a.uscita)
@@ -487,6 +536,8 @@ def main(argv=None) -> int:
     (uscita / "costi.md").write_text(costi(righe), encoding="utf-8")
     (uscita / "apertura.md").write_text(apertura(righe)[0], encoding="utf-8")
     (uscita / "f1.md").write_text(f1_e_differenze(righe), encoding="utf-8")
+    if a.scelta:
+        (uscita / "scelta.md").write_text(scelta(righe, *a.scelta), encoding="utf-8")
     print(f"{len(righe)} run → {uscita}")
     return 0
 
