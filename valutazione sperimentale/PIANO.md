@@ -115,9 +115,23 @@ Decisioni dell'utente del 16 dicembre, prese dopo aver visto le 60 run:
 - **esito (16/12, sera):** 35 run su 35 esportate, 4,31 $. Con V1.3, macro sui cinque casi
   comuni: v6.1 − v6 +0,114 [IC +0,040 … +0,197]; v6.1 − v4 +0,061 [+0,033 … +0,088] (sei casi).
   Run che si aprono con una decisione già data: v4 0/35, v6 10/30, v6.1 5/30 (4 aperte,
-  1 proposta). Da verificare prima di toccare il motore: designazioni di Minervino vuote in 4 run
-  v6.1 su 5 (ricevuta controllata su una condizione poi assente) e condizione derivata «sopra le
-  opzioni» senza ricevuta (Trapani run 1). Il confronto con v6 mescola motore e copione dell'errata.
+  1 proposta). Designazioni di Minervino vuote in 4 run v6.1 su 5 e condizione derivata «sopra le opzioni»
+  senza ricevuta (Trapani run 1): diagnosi del 17/12 nel rapporto (la causa scritta il 16 era
+  sbagliata, letta sul riassunto pubblico dello stato). Il confronto con v6 mescola motore e copione dell'errata.
+
+## 1-quater. v6.2 e congelamento (deciso il 17 dicembre 2026)
+
+- **v6.2:** correzioni generiche, con test sintetici, proposte dalla diagnosi sui dati salvati
+  delle run del 16/12; si applicano solo dopo l'ok. Poi tag `rilascio/v6.2` e 5 run per caso sui
+  sei casi (Catanzaro solo bando), in sequenza, tetto 6 $.
+- **rapporto:** v4, v6.1 e v6.2 affiancate, con le stesse tabelle del 16/12 e la nota che la voce
+  aggiunta al copione («decisione già comunicata») non tocca la v4, che non richiede le decisioni
+  già date.
+- **CRAA V1.2:** gold ricevuto il 17/12 (`gold-benchmark/craa-v1.2`); colonna V1.2 accanto a V1.1
+  in ogni rapporto da qui in avanti.
+- **congelamento:** dopo la v6.2 nessuna correzione sui casi di sviluppo. La versione migliore tra
+  v6.1 e v6.2, in media sui sei casi, diventa **v6-finale il 18 gennaio 2027**. Misura: F1 media
+  macro sui sei casi (Catanzaro solo bando) con le equivalenze V1.3, come nei rapporti di sviluppo.
 
 ## 2. Preparazione (senza run del motore)
 

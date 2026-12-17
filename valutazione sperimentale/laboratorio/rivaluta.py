@@ -26,7 +26,10 @@ Per un altro storico (per esempio le run di sviluppo del 15 dicembre):
         --uscita storico-sviluppo-v1.1.csv --versioni V1.1
 
 Una versione delle equivalenze senza file per un caso (per esempio V1.2, solo CRAA) salta
-quel caso. V1.3 (16 dicembre 2026, gold-benchmark/ERRATA-V1.3.md) aggiunge a V1.1 le
+quel caso. V1.2 cambia il gold, non solo le regole: per CRAA si valuta con
+casi/craa-v1-gold-v1.2.json (gold-benchmark/craa-v1.2, ERRATA-V1.2.md: t6.r0.c1 e t6.r0.c3
+attesi vuoti) e le regole V1.1 riscritte sul nuovo gold (casi/craa-v1-equivalenze-v1.2.json).
+V1.3 (16 dicembre 2026, gold-benchmark/ERRATA-V1.3.md) aggiunge a V1.1 le
 designazioni di Minervino V2:
 
     uv run python laboratorio/rivaluta.py --storico storico-sviluppo.csv \
@@ -56,6 +59,8 @@ from valutatore.protocollo import PROVENIENZE_VUOTI, colonna  # noqa: E402
 USCITA = CARTELLA / "storico-v1.1.csv"
 VERSIONI = {"V1": "{caso}-equivalenze-v1.json", "V1.1": "{caso}-equivalenze.json",
             "V1.2": "{caso}-equivalenze-v1.2.json", "V1.3": "{caso}-equivalenze-v1.3.json"}
+# Versioni che cambiano il gold: il caso da valutare, se esiste; altrimenti casi/<caso>.json.
+CASI_GOLD = {"V1.2": "{caso}-gold-v1.2.json"}
 PER_PROVENIENZA = [f"{misura}_{nome}" for nome in [*map(colonna, PROVENIENZE_VUOTI), "altre"]
                    for misura in ("vuoti_rispettati", "vuoti_totale", "indebiti")]
 NUOVE = ["gold_equivalenze", "bleu_vuoto", "chrf_vuoto", "bleu_campi", "chrf_campi",
@@ -84,8 +89,11 @@ def valuta(riga: dict, versione: str) -> dict:
     uscita = cartella / f"valutazione-{versione}"
     shutil.rmtree(uscita, ignore_errors=True)
     equivalenze = CARTELLA / "casi" / VERSIONI[versione].format(caso=riga["caso"])
+    caso = CARTELLA / "casi" / CASI_GOLD.get(versione, "{caso}.json").format(caso=riga["caso"])
+    if not caso.is_file():
+        caso = CARTELLA / "casi" / f"{riga['caso']}.json"
     with contextlib.redirect_stdout(io.StringIO()):
-        codice = valutatore(["valuta", "--caso", str(CARTELLA / "casi" / f"{riga['caso']}.json"),
+        codice = valutatore(["valuta", "--caso", str(caso),
                              "--dati", esecuzione["dati"], "--sessione", riga["sessione"],
                              "--uscita", str(uscita), "--equivalenze", str(equivalenze)])
     if codice:
