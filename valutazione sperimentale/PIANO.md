@@ -130,8 +130,19 @@ Decisioni dell'utente del 16 dicembre, prese dopo aver visto le 60 run:
 - **CRAA V1.2:** gold ricevuto il 17/12 (`gold-benchmark/craa-v1.2`); colonna V1.2 accanto a V1.1
   in ogni rapporto da qui in avanti.
 - **congelamento:** dopo la v6.2 nessuna correzione sui casi di sviluppo. La versione migliore tra
-  v6.1 e v6.2, in media sui sei casi, diventa **v6-finale il 18 gennaio 2027**. Misura: F1 media
-  macro sui sei casi (Catanzaro solo bando) con le equivalenze V1.3, come nei rapporti di sviluppo.
+  v6.1 e v6.2 diventa **v6-finale il 18 gennaio 2027**.
+- **regola di scelta di v6-finale (fissata il 17/12/2026, prima delle run v6.2):**
+  1. misura: F1 macro sui sei casi (Catanzaro solo bando), equivalenze V1.3 e, per CRAA, gold
+     V1.2; differenza v6.2 − v6.1 con IC 95% bootstrap (10.000 ricampionamenti, seme 20261211);
+  2. se l'IC della differenza non contiene lo zero, vince la versione con la F1 macro più alta;
+  3. se lo contiene (differenza non significativa), vince la versione con meno valori indebiti
+     (media per run sui sei casi);
+  4. a parità di indebiti, quella con la deviazione standard media più bassa (media sui sei casi
+     della deviazione standard della F1 per caso).
+- **limite noto (correzione C, non applicata):** per una decisione, la condizione ancorata alla sua
+  stessa clausola arriva al controllo di pertinenza come «non confermata» e il controllo può
+  respingere la risposta (Minervino v6.1 run 2, designazioni). Proposta il 17/12, non applicata:
+  nasce da una sola run e l'effetto dipende dal giudizio del modello.
 
 ## 2. Preparazione (senza run del motore)
 
