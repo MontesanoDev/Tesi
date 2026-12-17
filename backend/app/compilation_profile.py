@@ -19,14 +19,15 @@ code: the benchmark-specific rules removed by ADR-21 are gone for every profile,
 engine is reproduced only from the tag v4-misurato. sezioni-2026-12-14 has the flags of the
 v5-generico engine (tag rilascio/v5-generico), before the v6 dialogue coverage of 15 December
 2026. sezioni-2026-12-15 has the flags of the v6 engine (tag rilascio/v6), before the initial
-request receipts of 16 December 2026 (ADR-28, v6.1).
+request receipts of 16 December 2026 (ADR-28, v6.1). sezioni-2026-12-16 has the flags of the v6.1
+engine (tag rilascio/v6.1), before the receipt follow-up of 17 December 2026 (ADR-29, v6.2).
 """
 
 from __future__ import annotations
 
 import os
 
-PROFILE_NAME = "sezioni-2026-12-16"
+PROFILE_NAME = "sezioni-2026-12-17"
 SECTIONS = {
     "backend_revision": 13,
     "option_authorization_revision": 1,   # V14: assent to printed option clauses.
@@ -58,6 +59,7 @@ SECTIONS = {
     "generic_revision": 1,                # Request choices, place/date, clause subject (ADR-17+).
     "dialogue_coverage_revision": 1,      # v6: USER topics asked, branch = choice, per entity.
     "initial_request_revision": 1,        # v6.1: a decision of the request is not asked again.
+    "receipt_followup_revision": 1,       # v6.2: implied receipts kept and computed at start.
 }
 # Earlier canonical profiles, recreated only by the server-side emergency switch.
 NEW_2026_10_30 = {"segment_recovery_revision", "form_clause_revision",
@@ -71,26 +73,30 @@ NEW_2026_11_05 = {"subject_check_revision", "identifier_type_revision", "role_pr
 NEW_2026_12_14 = {"generic_revision"}
 NEW_2026_12_15 = {"dialogue_coverage_revision"}
 NEW_2026_12_16 = {"initial_request_revision"}
+NEW_2026_12_17 = {"receipt_followup_revision"}
 PREVIOUS = {
     "sezioni-2026-10-24": {k: v for k, v in SECTIONS.items() if k not in {
         "form_option_scope_revision", "text_checkbox_revision", *NEW_2026_10_30,
         *NEW_2026_10_30_R2, *NEW_USER_EXTRACTION, *NEW_2026_11_05, *NEW_2026_12_14,
-        *NEW_2026_12_15, *NEW_2026_12_16}},
+        *NEW_2026_12_15, *NEW_2026_12_16, *NEW_2026_12_17}},
     "sezioni-2026-10-25": {k: v for k, v in SECTIONS.items()
                            if k not in NEW_2026_10_30 | NEW_2026_10_30_R2 | NEW_USER_EXTRACTION
                            | NEW_2026_11_05 | NEW_2026_12_14 | NEW_2026_12_15
-                           | NEW_2026_12_16},
+                           | NEW_2026_12_16 | NEW_2026_12_17},
     "sezioni-2026-10-30": {k: v for k, v in SECTIONS.items()
                            if k not in NEW_2026_10_30_R2 | NEW_USER_EXTRACTION | NEW_2026_11_05
-                           | NEW_2026_12_14 | NEW_2026_12_15 | NEW_2026_12_16},
+                           | NEW_2026_12_14 | NEW_2026_12_15 | NEW_2026_12_16 | NEW_2026_12_17},
     "sezioni-2026-10-30-r2": {k: v for k, v in SECTIONS.items()
                               if k not in NEW_2026_11_05 | NEW_2026_12_14 | NEW_2026_12_15
-                              | NEW_2026_12_16},
+                              | NEW_2026_12_16 | NEW_2026_12_17},
     "sezioni-2026-11-05": {k: v for k, v in SECTIONS.items()
-                           if k not in NEW_2026_12_14 | NEW_2026_12_15 | NEW_2026_12_16},
+                           if k not in NEW_2026_12_14 | NEW_2026_12_15 | NEW_2026_12_16
+                           | NEW_2026_12_17},
     "sezioni-2026-12-14": {k: v for k, v in SECTIONS.items()
-                           if k not in NEW_2026_12_15 | NEW_2026_12_16},
-    "sezioni-2026-12-15": {k: v for k, v in SECTIONS.items() if k not in NEW_2026_12_16}}
+                           if k not in NEW_2026_12_15 | NEW_2026_12_16 | NEW_2026_12_17},
+    "sezioni-2026-12-15": {k: v for k, v in SECTIONS.items()
+                           if k not in NEW_2026_12_16 | NEW_2026_12_17},
+    "sezioni-2026-12-16": {k: v for k, v in SECTIONS.items() if k not in NEW_2026_12_17}}
 
 
 def generic(data):
@@ -112,12 +118,19 @@ def initial_request(data):
     return (data or {}).get("initial_request_revision") == 1
 
 
+def receipt_followup(data):
+    """ADR-29 (v6.2): implied receipts survive the turn that wrote them and exist from the
+    first question; a reply is proved on the quote the guard checked; the FORM's own heading
+    never states a decision of the request."""
+    return (data or {}).get("receipt_followup_revision") == 1
+
+
 def new_session_flags():
     profile = os.environ.get("MAPI_COMPILATION_PROFILE")
     if profile == "checkbox-testuali-2026-10-26":
         return {**{k: v for k, v in SECTIONS.items()
                    if k not in NEW_USER_EXTRACTION | NEW_2026_12_14 | NEW_2026_12_15
-                   | NEW_2026_12_16},
+                   | NEW_2026_12_16 | NEW_2026_12_17},
                 "compilation_profile": profile, "text_checkbox_revision": 1}
     if profile == "storico":
         return historical_flags()

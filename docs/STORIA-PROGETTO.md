@@ -268,6 +268,7 @@ successiva a quella del lavoro.
 | 14 dic | Congelamento del motore misurato (tag `v4-misurato`); decisioni ADR-17…ADR-21 e branch `v5-generico` (tag `rilascio/v5-generico`) |
 | 15 dic | Branch `v6` (tag `rilascio/v6`): schede persona, ruoli alla data, copertura del dialogo, designazioni scritte, narratore compatto (ADR-22…ADR-27); Fase 5 in pausa |
 | 16 dic | Run di sviluppo v4/v6 (60 run); v6.1 (tag `rilascio/v6.1`): una decisione della richiesta iniziale non si chiede di nuovo (ADR-28) |
+| 17 dic | Gold CRAA V1.2; diagnosi sui dati salvati delle run v6.1; v6.2 (tag `rilascio/v6.2`): ricevute implicate conservate e calcolate dall'apertura, prova della citazione verificata, intestazione del modulo (ADR-29); regola di scelta di v6-finale |
 
 ### 4.2 Versioni del motore di compilazione
 
@@ -286,7 +287,8 @@ successiva a quella del lavoro.
 | Modifiche dell'11 dic | 11 dic | Puntini come segnaposto, registro iniziale con ragionamento, seconda lettura della richiesta; committate il 14 dic con il tag `v4-misurato` |
 | `sezioni-2026-12-14` | 14 dic | Profilo del branch `v5-generico`: scelte e nome del firmatario dal registro, luogo e data, soggetto dalla clausola, regole specifiche rimosse (ADR-17…ADR-21) |
 | `sezioni-2026-12-15` | 15 dic | Profilo del tag `rilascio/v6` (flag `dialogue_coverage_revision`): ADR-22…ADR-27 |
-| `sezioni-2026-12-16` | 16 dic | Profilo attuale (branch `v6`, tag `rilascio/v6.1`, flag `initial_request_revision`): ADR-28 |
+| `sezioni-2026-12-16` | 16 dic | Profilo del tag `rilascio/v6.1` (flag `initial_request_revision`): ADR-28 |
+| `sezioni-2026-12-17` | 17 dic | Profilo attuale (branch `v6`, tag `rilascio/v6.2`, flag `receipt_followup_revision`): ADR-29 |
 
 **Tag di rilascio** (rinominati il 15 dicembre, stessi commit): `rilascio/v5-generico` (prima `v5-generico`) e `rilascio/v6` (prima `v6`). I branch `v5-generico` e `v6` restano con il loro nome.
 
@@ -989,6 +991,47 @@ Regole generalizzate:
   l'audit anche quando il modello cambia le destinazioni. Il rilevatore lessicale può non
   trovare una scelta scritta con parole diverse dal modulo: la domanda resta allora aperta.
 - **Stato:** in vigore dal profilo `sezioni-2026-12-16`.
+
+### ADR-29. Le ricevute implicate restano e valgono dalla prima domanda
+
+- **Data:** 17 dicembre 2026.
+- **Contesto:** rilette sui dati salvati delle run v6.1 del 16 dicembre, senza chiamate:
+  - Minervino run 3 e 5: una designazione confermava la condizione ancorata alla propria
+    clausola con una ricevuta implicata (`imply_clause`); il passaggio di fine turno ritira
+    tutte le ricevute implicate (`imply_label_receipts`) e quella non veniva più implicata. La
+    clausola tornava aperta e i valori, registrati, non erano mai scritti;
+  - Minervino run 4: il controllo di pertinenza accettava una designazione ricucita da frasi
+    intere; il motore sostituiva la citazione con il tratto letterale che le contiene e calcolava
+    la prova su quello, diversa da quella del controllo («Istruzione libera senza verifica
+    indipendente»);
+  - Trapani run 1: le ricevute implicate si calcolavano solo dopo una risposta. La condizione
+    dei dati del firmatario sopra le opzioni, coperta dal firmatario indicato nella richiesta,
+    apriva il dialogo come domanda aperta;
+  - Trapani run 3: il rilevatore dell'ADR-28 leggeva come decisione le parole che nominano il
+    modulo stesso, presenti nella richiesta («compila la manifestazione di interesse»).
+- **Decisione:**
+  - a ogni turno le decisioni ancora scritte implicano di nuovo la ricevuta della propria clausola
+    (`reimply_clauses`), come nel turno in cui sono state scritte; una decisione ritirata,
+    rifiutata o non scritta non implica nulla, e una clausola esclusa dall'utente non si riapre;
+  - un'istruzione libera si prova sulla risposta verificata dal controllo
+    (`instruction_verified`): il tratto letterale che contiene le stesse frasi è la stessa
+    istruzione;
+  - lo stesso passaggio delle ricevute implicate di ogni turno (`imply_all`) gira anche prima
+    della prima domanda, dopo le ricevute della richiesta (`imply_before_first_question`); ciò che
+    copre si annuncia alla prima risposta, come in ogni turno;
+  - per il rilevatore, le coppie di parole dei paragrafi che precedono la prima destinazione del
+    modulo (titolo, destinatario, oggetto) non indicano una decisione (`form_heading`), salvo il
+    paragrafo che contiene la clausola stessa.
+- **Conseguenze:** le designazioni registrate si scrivono anche quando la derivazione ancora una
+  condizione alla loro clausola; meno domande in apertura su ciò che la richiesta già copre. Una
+  scelta scritta con le stesse parole del titolo del modulo non viene più proposta come già data:
+  la domanda resta aperta, come in v6.
+- **Limite noto (non corretto):** per una decisione, la condizione ancorata alla sua stessa
+  clausola arriva al controllo di pertinenza come condizione «non confermata», e il controllo può
+  respingere la risposta per ambito ambiguo (Minervino v6.1 run 2). La correzione proposta
+  (presentarla come risolta dalla risposta) non è applicata: nasce da una sola run e l'effetto
+  dipende dal giudizio del modello.
+- **Stato:** in vigore dal profilo `sezioni-2026-12-17`.
 
 ### Decisioni minori
 

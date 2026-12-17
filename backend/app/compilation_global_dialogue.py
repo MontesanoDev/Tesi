@@ -1794,6 +1794,21 @@ def compact_context(data, pool, sources=()):
             "indicated": indicated_decisions(data, pool)}
 
 
+def instruction_verified(data, slot, reply, checked_reply, verifications):
+    """A free instruction is applied only with the guard's own proof of its scope.
+
+    v6.2 (ADR-29): the guard proved the reply it checked. A decision quote stitched from whole
+    sentences is then replaced by the literal stretch that holds them; that is the same
+    instruction, so the proof is the checked one's (real run: designations refused as
+    «Istruzione libera senza verifica indipendente» after the guard had accepted them)."""
+    from app.compilation_profile import receipt_followup
+    from app.compilation_scope_review import proof, target
+
+    proved = checked_reply if receipt_followup(data) else reply
+    return (verifications or {}).get(reply.slot) == proof(
+        target(data, slot["key"], slot["field_ids"]), proved)
+
+
 def indicated_decisions(data, pool):
     """ADR-28 (v6.1): open clauses and options the initial request already states, by slot key:
     {"quote": literal excerpt of the request, "option": number of the option for a choice}.
@@ -2560,10 +2575,8 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                 from app.compilation_scope_review import enabled, scope_receipt
 
                 if slot.get("direct_instruction"):
-                    from app.compilation_scope_review import proof, target
-
-                    if (scope_verifications or {}).get(reply.slot) != proof(
-                            target(data, slot["key"], slot["field_ids"]), reply):
+                    if not instruction_verified(data, slot, reply, checked_reply,
+                                                scope_verifications):
                         raise ValueError("Istruzione libera senza verifica indipendente")
 
                 if enabled(data) and reply.action in {"VALUE", "CONDITION_TRUE", "CONDITION_FALSE"}:
@@ -2857,15 +2870,23 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                     data, extraction.restore_fields(data, again)))
                 anchor_initial_receipts(data)
             extraction.mark_usable(data, accepted)
-            if implied := conversation.imply_label_receipts(data):
-                dialogue["latest_turn"]["implied_labels"] = implied
-            # v6: one confirmation per entity of a clause; a confirmed branch is its option.
-            if entities := conversation.imply_entity_receipts(data):
-                dialogue["latest_turn"]["implied_entities"] = entities
-            if choices := conversation.imply_branch_choices(data):
-                dialogue["latest_turn"]["implied_choices"] = choices
-            if identity := conversation.imply_option_identity(data):
-                dialogue["latest_turn"]["implied_option_data"] = identity
+            from app.compilation_profile import receipt_followup
+
+            if receipt_followup(data):
+                # v6.2 (ADR-29): the same pass, with the clause receipts of the decisions.
+                dialogue["latest_turn"].update(
+                    {k: v for k, v in conversation.imply_all(data).items()
+                     if v and k != "implied_clauses"})
+            else:
+                if implied := conversation.imply_label_receipts(data):
+                    dialogue["latest_turn"]["implied_labels"] = implied
+                # v6: one confirmation per entity of a clause; a confirmed branch is its option.
+                if entities := conversation.imply_entity_receipts(data):
+                    dialogue["latest_turn"]["implied_entities"] = entities
+                if choices := conversation.imply_branch_choices(data):
+                    dialogue["latest_turn"]["implied_choices"] = choices
+                if identity := conversation.imply_option_identity(data):
+                    dialogue["latest_turn"]["implied_option_data"] = identity
             dialogue.update(phase="PENDING", question=None)
         else:
             question = dialogue.get("question")

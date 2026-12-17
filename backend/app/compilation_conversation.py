@@ -882,6 +882,21 @@ def _designated(data):
     return result
 
 
+def imply_all(data):
+    """The implied receipts of the current answers, in the order of a turn.
+
+    ADR-29 (v6.2): the same pass runs before the first question, after the receipts of the
+    initial request, so a clause they already cover (data above the capacity options, the
+    signatory's entity) is not asked. Returns what each step newly covered."""
+    from app.compilation_user_decisions import reimply_clauses
+
+    return {"implied_labels": imply_label_receipts(data),
+            "implied_clauses": reimply_clauses(data),
+            "implied_entities": imply_entity_receipts(data),
+            "implied_choices": imply_branch_choices(data),
+            "implied_option_data": imply_option_identity(data)}
+
+
 def imply_entity_receipts(data):
     """ADR-24: one confirmation per entity of a clause, not one per field.
 

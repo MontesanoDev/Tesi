@@ -60,8 +60,9 @@ def test_new_sessions_get_the_complete_sections_profile_without_any_variable():
         "conversation_turn_revision": 1, "checkbox_policy_revision": 1,
         "dialogue_state_revision": 1,
         "export_completeness_revision": 1, "generic_revision": 1,
-        "dialogue_coverage_revision": 1, "initial_request_revision": 1}
-    assert PROFILE_NAME == "sezioni-2026-12-16"
+        "dialogue_coverage_revision": 1, "initial_request_revision": 1,
+        "receipt_followup_revision": 1}
+    assert PROFILE_NAME == "sezioni-2026-12-17"
 
 
 @pytest.mark.parametrize("stale", [
@@ -203,7 +204,8 @@ def test_the_emergency_switch_recreates_the_profile_before_the_form_scope_adopti
         "conversation_turn_revision": 1, "checkbox_policy_revision": 1,
         "dialogue_state_revision": 1,
         "export_completeness_revision": 1, "generic_revision": 1,
-        "dialogue_coverage_revision": 1, "initial_request_revision": 1} == SECTIONS
+        "dialogue_coverage_revision": 1, "initial_request_revision": 1,
+        "receipt_followup_revision": 1} == SECTIONS
     assert "text_checkbox_revision" not in state
 
 
@@ -222,13 +224,15 @@ def test_the_emergency_switch_recreates_the_profile_before_the_structural_stabil
         "conversation_turn_revision": 1, "checkbox_policy_revision": 1,
         "dialogue_state_revision": 1,
         "export_completeness_revision": 1, "generic_revision": 1,
-        "dialogue_coverage_revision": 1, "initial_request_revision": 1} == SECTIONS
+        "dialogue_coverage_revision": 1, "initial_request_revision": 1,
+        "receipt_followup_revision": 1} == SECTIONS
 
 
 @pytest.mark.parametrize("profile", [*(set(PREVIOUS) - {"sezioni-2026-10-30-r2",
                                                           "sezioni-2026-11-05",
                                                           "sezioni-2026-12-14",
-                                                          "sezioni-2026-12-15"}),
+                                                          "sezioni-2026-12-15",
+                                                          "sezioni-2026-12-16"}),
                                      "checkbox-testuali-2026-10-26", "storico"])
 def test_previous_profiles_do_not_enable_user_extraction(monkeypatch, profile):
     monkeypatch.setenv("MAPI_COMPILATION_PROFILE", profile)
@@ -274,7 +278,8 @@ def test_the_profile_measured_on_11_december_keeps_its_flags(monkeypatch):
     assert revisions(state) == PREVIOUS["sezioni-2026-11-05"]
     assert "generic_revision" not in state
     assert {**PREVIOUS["sezioni-2026-11-05"], "generic_revision": 1,
-            "dialogue_coverage_revision": 1, "initial_request_revision": 1} == SECTIONS
+            "dialogue_coverage_revision": 1, "initial_request_revision": 1,
+            "receipt_followup_revision": 1} == SECTIONS
 
 
 def test_the_v5_profile_keeps_its_flags_without_the_v6_dialogue_coverage(monkeypatch):
@@ -283,7 +288,7 @@ def test_the_v5_profile_keeps_its_flags_without_the_v6_dialogue_coverage(monkeyp
     assert revisions(state) == PREVIOUS["sezioni-2026-12-14"]
     assert state["generic_revision"] == 1 and "dialogue_coverage_revision" not in state
     assert {**PREVIOUS["sezioni-2026-12-14"], "dialogue_coverage_revision": 1,
-            "initial_request_revision": 1} == SECTIONS
+            "initial_request_revision": 1, "receipt_followup_revision": 1} == SECTIONS
 
 
 def test_the_v6_profile_keeps_its_flags_without_the_initial_request_receipts(monkeypatch):
@@ -291,4 +296,13 @@ def test_the_v6_profile_keeps_its_flags_without_the_initial_request_receipts(mon
     state = adapter.initial_state(inspect_docx(rev2.form_docx(3)))
     assert revisions(state) == PREVIOUS["sezioni-2026-12-15"]
     assert state["dialogue_coverage_revision"] == 1 and "initial_request_revision" not in state
-    assert {**PREVIOUS["sezioni-2026-12-15"], "initial_request_revision": 1} == SECTIONS
+    assert {**PREVIOUS["sezioni-2026-12-15"], "initial_request_revision": 1,
+            "receipt_followup_revision": 1} == SECTIONS
+
+
+def test_the_v6_1_profile_keeps_its_flags_without_the_receipt_followup(monkeypatch):
+    monkeypatch.setenv("MAPI_COMPILATION_PROFILE", "sezioni-2026-12-16")
+    state = adapter.initial_state(inspect_docx(rev2.form_docx(3)))
+    assert revisions(state) == PREVIOUS["sezioni-2026-12-16"]
+    assert state["initial_request_revision"] == 1 and "receipt_followup_revision" not in state
+    assert {**PREVIOUS["sezioni-2026-12-16"], "receipt_followup_revision": 1} == SECTIONS

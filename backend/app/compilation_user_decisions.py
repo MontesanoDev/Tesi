@@ -344,6 +344,32 @@ def imply_clause(data, slot, record):
     return implied
 
 
+def reimply_clauses(data):
+    """ADR-29 (v6.2): the clause receipts of the written decisions, implied again.
+
+    The receipts implied by other receipts are withdrawn and implied again at each turn
+    (imply_label_receipts); those implied by a decision were withdrawn but never implied again:
+    the clause condition went back to open and the decision's values lost their checked scope
+    (real runs: designations recorded and never written). A decision still written implies them
+    again, as at the turn it was written; a withdrawn or superseded decision implies nothing.
+    Returns the conditions confirmed."""
+    from app.compilation_profile import receipt_followup
+
+    if not receipt_followup(data):
+        return []
+    dialogue = data.get("dialogue") or {}
+    answers, users = dialogue.get("answers", {}), dialogue.get("user_values", {})
+    implied = []
+    for key, record in list(answers.items()):
+        written = record.get("written_fields") or {}
+        if (key.startswith("decision:") and record.get("provenance") == "USER"
+                and record.get("write_authorized") is True and record.get("form_evidence")
+                and any(users.get(cid, {}).get("decision_key") == key for cid in written)):
+            implied += imply_clause(data, {"form_evidence": record["form_evidence"]},
+                                    {**record, "key": key})
+    return implied
+
+
 def write_decision(data, slot, record, layout, message, *, alone):
     """ADR-26 (v6): the USER answer to a designation or attestation is written.
 

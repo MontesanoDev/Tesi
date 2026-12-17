@@ -437,6 +437,20 @@ def _pairs(text):
     return {frozenset(p) for p in zip(stems, stems[1:]) if p[0] != p[1]}
 
 
+def form_heading(data):
+    """ADR-29 (v6.2): the FORM paragraphs before the first one that holds a destination (title,
+    addressee, subject of the procedure)."""
+    catalog = data.get("catalog") or {}
+    hosts = {c.get("context_id") for c in (catalog.get("candidates") or {}).values()}
+    heading = []
+    for block in catalog.get("blocks") or []:
+        for paragraph in block.get("paragraphs") or []:
+            if paragraph.get("id") in hosts:
+                return heading
+            heading.append(paragraph.get("text") or "")
+    return heading
+
+
 def indicated_in_request(data, text, others=()):
     """ADR-28 (v6.1): the literal excerpt of the initial request that states this FORM clause
     or option, or "".
@@ -449,6 +463,13 @@ def indicated_in_request(data, text, others=()):
     if not message or not own:
         return ""
     confusable = set().union(*(_pairs(o) for o in others if _plain(o) != _plain(text)))
+    from app.compilation_profile import receipt_followup
+
+    if receipt_followup(data):
+        # v6.2 (ADR-29): the words of the FORM's heading name the form or its procedure; a
+        # request that names them says which form to fill, not a choice inside it.
+        confusable |= set().union(*(_pairs(h) for h in form_heading(data)
+                                    if _plain(text) not in _plain(h)))
     words = _content(message, names=True)
     for (a, start, _), (b, _, end) in zip(words, words[1:]):
         pair = frozenset((a, b))

@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import time
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -740,6 +741,29 @@ async def _segmented_proposal(settings, data, root, metadata):
     return json.dumps(merged, ensure_ascii=False, separators=(",", ":")), model, usage
 
 
+def imply_before_first_question(data):
+    """ADR-29 (v6.2): the receipts the initial request implies exist before the first question.
+
+    The implied receipts were computed only after a USER reply: a clause the request already
+    covered (the signatory's data above the capacity options) opened the dialogue as an open
+    question. The same pass of every turn runs here; what it covers is announced at the first
+    reply, as at any turn. Returns what it covered; nothing without the revision or receipts."""
+    from app.compilation_profile import receipt_followup
+
+    dialogue = data.get("dialogue")
+    if not receipt_followup(data) or not dialogue or not dialogue.get("answers"):
+        return {}
+    from app.compilation_conversation import imply_all
+
+    kinds = ("announced_implied_entities", "announced_implied_choices")
+    announced = {k: deepcopy(dialogue[k]) for k in kinds if k in dialogue}
+    covered = imply_all(data)
+    for k in kinds:
+        dialogue.pop(k, None)
+    dialogue.update(announced)
+    return {k: v for k, v in covered.items() if v}
+
+
 def _registered_dialogue(answers, user_values):
     """Receipts of the initial request; boxes only from a choice it registered (ADR-17)."""
     return {"answers": dict(answers), **({"user_values": dict(user_values)} if user_values
@@ -914,6 +938,7 @@ async def resolve_global(project_id, session_id, version, field_ids=None):
         if audit != effective_data["audit"]:
             _save(root / "effective-audit.json", audit, settings.api_key)
             metadata["review_audit_name"] = "effective-audit.json"
+        imply_before_first_question({**effective_data, "audit": audit})
         metadata["dialogue"] = await narrate({**effective_data, "audit": audit}, root)
         return await run_in_threadpool(_complete, project_id, session_id, claimed["version"],
                                       raw, audit, metadata)
