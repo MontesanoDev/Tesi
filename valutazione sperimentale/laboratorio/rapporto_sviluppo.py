@@ -366,10 +366,11 @@ def f1_e_differenze(righe: list[dict]) -> str:
 def scelta(righe: list[dict], a: str, b: str) -> str:
     """Regola di scelta di v6-finale fissata in PIANO.md (sezione 1-quater) prima delle run v6.2.
 
-    1. F1 macro sui casi esportati da entrambe le versioni; differenza b − a con IC 95%
+    Punti numerati come in PIANO.md (il punto 1 è la misura):
+    2. F1 macro sui casi esportati da entrambe le versioni; differenza b − a con IC 95%
        bootstrap (come in f1.md); se l'IC non contiene lo zero vince la F1 macro più alta;
-    2. altrimenti meno valori indebiti (media per run sulle run esportate di quei casi);
-    3. a parità, la deviazione standard media più bassa (media sui casi della ds della F1).
+    3. altrimenti meno valori indebiti (media per run sulle run esportate di quei casi);
+    4. a parità, la deviazione standard media più bassa (media sui casi della ds della F1).
     """
     f1, indebiti = defaultdict(lambda: defaultdict(list)), defaultdict(list)
     for r in righe:
@@ -387,15 +388,15 @@ def scelta(righe: list[dict], a: str, b: str) -> str:
     if basso > 0 or alto < 0:
         vince, motivo = (b if stima > 0 else a), (
             f"l'IC della differenza ({basso:+.3f} … {alto:+.3f}) non contiene lo zero: vince "
-            "la F1 macro più alta (passo 1)")
+            "la F1 macro più alta (punto 2)")
     elif misure[a]["indebiti"] != misure[b]["indebiti"]:
         vince = min((a, b), key=lambda v: misure[v]["indebiti"])
         motivo = (f"l'IC della differenza ({basso:+.3f} … {alto:+.3f}) contiene lo zero: vince "
-                  "la versione con meno valori indebiti (passo 2)")
+                  "la versione con meno valori indebiti (punto 3)")
     elif misure[a]["ds"] != misure[b]["ds"]:
         vince = min((a, b), key=lambda v: misure[v]["ds"])
         motivo = (f"l'IC della differenza ({basso:+.3f} … {alto:+.3f}) contiene lo zero e gli "
-                  "indebiti sono pari: vince la deviazione standard media più bassa (passo 3)")
+                  "indebiti sono pari: vince la deviazione standard media più bassa (punto 4)")
     else:
         vince, motivo = None, "parità su tutti e tre i criteri: la regola non decide"
     testo = ["# Scelta di v6-finale", "",

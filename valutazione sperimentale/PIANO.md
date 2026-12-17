@@ -143,6 +143,11 @@ Decisioni dell'utente del 16 dicembre, prese dopo aver visto le 60 run:
   stessa clausola arriva al controllo di pertinenza come «non confermata» e il controllo può
   respingere la risposta (Minervino v6.1 run 2, designazioni). Proposta il 17/12, non applicata:
   nasce da una sola run e l'effetto dipende dal giudizio del modello.
+- **esito (17/12/2026, dopo le 30 run v6.2):** regola applicata da
+  `laboratorio/rapporto_sviluppo.py --scelta v6.1 v6.2`. F1 macro v6.1 0,836, v6.2 0,831;
+  differenza −0,005, IC 95% −0,062 … +0,038 (contiene lo zero); indebiti 0 per entrambe; ds media
+  v6.1 0,051, v6.2 0,071. **v6-finale = v6.1** (punto 4), da fissare il 18 gennaio 2027 sul commit
+  di `rilascio/v6.1`. Rapporto: `analisi/sviluppo-2026-12-17/RAPPORTO.md` (fuori da Git).
 
 ## 2. Preparazione (senza run del motore)
 
