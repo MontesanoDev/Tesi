@@ -105,7 +105,8 @@ def campi(righe: list[dict]) -> dict:
     """
     from valutatore.campi import vuoto
 
-    testi = sorted((r for r in righe if r["tipo"] == "testo"),
+    # Le destinazioni «not_scored» del gold sono escluse anche da qui.
+    testi = sorted((r for r in righe if r["tipo"] == "testo" and r["esito"] != "non_valutato"),
                    key=lambda r: _ordine(r["gold_id"]))
     riferimento = [" ".join(str(r["atteso"]).split()) for r in testi if not vuoto(r["atteso"])]
     ipotesi = [" ".join(str(r["sistema"]).split()) for r in testi if not vuoto(r["sistema"])]

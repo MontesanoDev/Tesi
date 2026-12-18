@@ -14,6 +14,10 @@ Esiti per destinazione («positivo» = c'è un valore, una X o un checkbox selez
 | mancante       | valore        | vuoto                 | FN         |
 | indebito       | vuoto         | valore                | FP         |
 | vuoto_corretto | vuoto         | vuoto                 | non conta  |
+| non_valutato   | not_scored    | qualsiasi             | non conta  |
+
+«not_scored» (provenienza AMBIGUOUS nei gold del set di test): la destinazione è esclusa da
+TP, FP e FN; ciò che il sistema vi ha scritto si riporta a parte, in «non_valutati».
 
 Due modi di confronto: «rigoroso» (uguali dopo aver compresso gli spazi) e
 «con equivalenze», che applica solo le equivalenze dichiarate dal gold.
@@ -27,7 +31,8 @@ from valutatore.docx_testo import SEGNAPOSTO, normalizza
 
 TP, FP, FN = "tp", "fp", "fn"
 CONTEGGI = {"corretto": (TP,), "errato": (FP, FN), "mancante": (FN,),
-            "indebito": (FP,), "vuoto_corretto": ()}
+            "indebito": (FP,), "vuoto_corretto": (), "non_valutato": ()}
+NON_VALUTATO = "not_scored"
 TIPI = {"text": "testo", "table_selection": "preferenze", "native_checkbox": "checkbox",
         "checkbox": "checkbox"}
 # I gold costruiti sugli ID del catalogo chiamano «checkbox» i controlli Word nativi.
@@ -237,6 +242,8 @@ def valori_sistema(report: dict, allineamento: dict) -> tuple[dict, dict]:
 def _esito(campo: dict, sistema) -> tuple[str, str, str | None]:
     """(esito con equivalenze, esito rigoroso, regola applicata)."""
     azione, atteso = campo["expected"]["action"], campo["expected"].get("value")
+    if azione == NON_VALUTATO:
+        return "non_valutato", "non_valutato", None
     if campo["kind"] in CHECKBOX:
         positivo_gold, positivo_sis = bool(atteso), bool(sistema)
         if positivo_gold:
@@ -325,5 +332,9 @@ def valuta(gold: dict, allineamento: dict, report: dict,
                                  "su_destinazioni_da_lasciare_vuote": len(negativi)},
         "per": per,
         "scritture_fuori_allineamento": fuori,
+        "non_valutati": [{"gold_id": r["gold_id"], "catalogo": r["catalogo"],
+                          "etichetta": r["etichetta"], "sistema": r["sistema"],
+                          "scritto": not vuoto(r["sistema"])}
+                         for r in righe if r["esito"] == "non_valutato"],
         "campi": righe,
     }

@@ -29,7 +29,8 @@ _PROVENIENZE_VUOTI = {"FORM+USER": "rami non applicabili", "USER": "righe USER i
 
 
 def _gruppo(righe: list[dict], tipo: str, provenienza: str | None, positivo: bool) -> list[dict]:
-    return [r for r in righe if r["tipo"] == tipo
+    # Le destinazioni «not_scored» del gold non entrano in nessuna misura.
+    return [r for r in righe if r["tipo"] == tipo and r["esito"] != "non_valutato"
             and (provenienza is None or r["provenienza"] == provenienza)
             and (r["esito"] in POSITIVI) == positivo]
 
