@@ -269,6 +269,7 @@ successiva a quella del lavoro.
 | 15 dic | Branch `v6` (tag `rilascio/v6`): schede persona, ruoli alla data, copertura del dialogo, designazioni scritte, narratore compatto (ADR-22…ADR-27); Fase 5 in pausa |
 | 16 dic | Run di sviluppo v4/v6 (60 run); v6.1 (tag `rilascio/v6.1`): una decisione della richiesta iniziale non si chiede di nuovo (ADR-28) |
 | 17 dic | Gold CRAA V1.2; diagnosi sui dati salvati delle run v6.1; v6.2 (tag `rilascio/v6.2`): ricevute implicate conservate e calcolate dall'apertura, prova della citazione verificata, intestazione del modulo (ADR-29); regola di scelta di v6-finale |
+| 18 dic | Tag `v6-finale` su `rilascio/v6.1` (a2cfb39); misura finale sul set di test di enti terzi: 40 run di v6-finale e v4, destinazioni `not_scored` escluse dal valutatore (sezione 6.6) |
 
 ### 4.2 Versioni del motore di compilazione
 
@@ -1160,6 +1161,36 @@ eseguite in parallelo, quindi i loro tempi non sono confrontabili. Risultati in 
 - Le correzioni dell'11 dicembre sono nate e sono state misurate sugli stessi casi di sviluppo.
 
 I numeri disponibili sono quindi misure di sviluppo, non stime di generalizzazione.
+
+Il 18 dicembre è stata fatta una misura su un set di test separato (sezione 6.6).
+
+### 6.6 Misura finale sul set di test (18 dicembre 2026)
+
+- **Motore:** tag `v6-finale`, annotato su `rilascio/v6.1`, commit
+  a2cfb39d7d887bccb134e5ba8f6223a243e70305 (impronta f8cb5dfb0e6b), confrontato con
+  `v4-misurato`. È una misura unica: il motore non cambia in base ai risultati.
+- **Set:** quattro moduli di due enti mai usati nello sviluppo (Marina Militare, Allegati 1–3;
+  Politecnico di Milano), con gold scritti prima delle run da un'altra persona. Il set resta
+  fuori dal repository.
+- **Protocollo:** stesso operatore automatico, stesso valutatore e stesse schede aziendali dei
+  casi di sviluppo; nessun avviso; copioni del set senza l'errata del 16 dicembre. Le destinazioni
+  ambigue (`not_scored`) sono escluse da TP, FP e FN. Si usano solo le equivalenze generali.
+
+Sintesi:
+
+1. 40 run (5 per caso e versione) con v6-finale e v4, a 2,48 $ con le tariffe di punta del
+   laboratorio. Le run si sono svolte in fascia off-peak.
+2. F1 macro sui tre casi con valori attesi: v6-finale 0,506, v4 0,404. La differenza è +0,102, con
+   IC 95% bootstrap da −0,001 a +0,230: non è significativa. Nello sviluppo i valori erano 0,836 e
+   0,775.
+3. v6-finale è migliore sui due moduli Marina con valori attesi (+0,281 e +0,125, IC lontani dallo
+   zero). Sul Politecnico entrambe le versioni sono bimodali: una sola domanda di conferma blocca
+   tutti i dati.
+4. Nessun valore indebito in 39 run esportate su 40; sul modulo da lasciare vuoto tutte le
+   destinazioni sono rispettate. Il limite è la recall, non la precisione: la verifica del soggetto
+   scarta dati veri.
+5. Un'eccezione del motore (KeyError nel recupero fattuale) ha interrotto 1 run su 20 di
+   v6-finale. Report fuori Git in `valutazione sperimentale/test-terzi/REPORT.md`.
 
 ---
 
