@@ -20,7 +20,7 @@ può rilanciare dopo un'interruzione.
 Dalla cartella «valutazione sperimentale»:
 
     /home/montesano/tesi/backend/.venv/bin/python laboratorio/serie_sviluppo.py \
-        [--giro 2026-12-16|2026-12-17] [--prova]
+        [--giro 2026-12-16|2026-12-17|test-terzi-2026-12-18] [--prova]
 
 Con --prova stampa solo l'ordine delle run. Prima di ogni run, oltre al tetto, la serie si
 ferma se la spesa più la run più cara vista finora lo supererebbe.
@@ -55,6 +55,9 @@ VERSIONI = {
              "impronta": "f8cb5dfb0e6b", "tag": "rilascio/v6.1"},
     "v6.2": {"serie": "sviluppo-v6.2", "backend": "/home/montesano/tesi-rilascio-v6.2/backend",
              "impronta": "87e72a7e4f76", "tag": "rilascio/v6.2"},
+    "v6-finale": {"serie": "test-terzi-v6-finale",
+                  "backend": "/home/montesano/tesi-v6-finale/backend",
+                  "impronta": "f8cb5dfb0e6b", "tag": "v6-finale"},
 }
 GIRI = {
     "2026-12-15": {
@@ -78,6 +81,16 @@ GIRI = {
                                       "craa-v1", "cesano-v1", "bella-v1"]},
         "nota": "sviluppo 17/12/2026: rilascio/v6.2, 5 run per caso in sequenza, copione con "
                 "errata 2026-12-16"},
+    # Misura finale sul set di test (enti terzi): casi fuori dal repository (prepara_test_terzi.py),
+    # copioni del set senza l'errata, serie proprie anche per v4.
+    "test-terzi-2026-12-18": {
+        "storico": "test-terzi/storico-test-terzi.csv", "registro": "test-terzi-2026-12-18.log",
+        "tetto": 8.0, "cartella_casi": "/home/montesano/tesi-test/lab/casi",
+        "serie": {"v4": "test-terzi-v4", "v6-finale": "test-terzi-v6-finale"},
+        "casi": {c: ["v6-finale", "v4"] for c in ["marina-all1-v1", "marina-all2-v1",
+                                                  "marina-all3-v1", "polimi-v1"]},
+        "nota": "test 18/12/2026: set di enti terzi, v6-finale e v4-misurato, 5 run per caso in "
+                "sequenza, copioni del set"},
 }
 GIRO = GIRI["2026-12-15"]
 STORICO = CARTELLA / GIRO["storico"]
@@ -106,8 +119,12 @@ def piano() -> list[tuple[int, str, str]]:
     return ordine
 
 
+def serie(versione: str) -> str:
+    return (GIRO.get("serie") or {}).get(versione) or VERSIONI[versione]["serie"]
+
+
 def cartella_run(run: int, caso: str, versione: str) -> Path:
-    return CARTELLA / "esecuzioni" / f"serie-{VERSIONI[versione]['serie']}" / f"{caso}-run{run}"
+    return CARTELLA / "esecuzioni" / f"serie-{serie(versione)}" / f"{caso}-run{run}"
 
 
 def costo_operatore(run: int, caso: str, versione: str) -> float:
@@ -160,6 +177,7 @@ def main() -> int:
             print(f"{i:2d}. run {run} {caso:24s} {v}")
         return 0
     fatte, senza_avvio = 0, 0
+    STORICO.parent.mkdir(parents=True, exist_ok=True)
     registra(f"inizio: {len(ordine)} run, tetto {TETTO_USD} USD, già spesi {speso():.3f} USD")
     for i, (run, caso, v) in enumerate(ordine, 1):
         if cartella_run(run, caso, v).exists():
@@ -178,8 +196,9 @@ def main() -> int:
                          f"spesi su {completate} run)")
                 return 2
         voce = VERSIONI[v]
-        comando = [str(PYTHON), "laboratorio/esegui_api.py", "--caso", f"casi/{caso}.json",
-                   "--serie", voce["serie"], "--run", str(run), "--nota", GIRO["nota"],
+        casi = GIRO.get("cartella_casi", "casi")
+        comando = [str(PYTHON), "laboratorio/esegui_api.py", "--caso", f"{casi}/{caso}.json",
+                   "--serie", serie(v), "--run", str(run), "--nota", GIRO["nota"],
                    "--etichetta", f"versione={v}", "--etichetta", f"tag={voce['tag']}",
                    "--impronta", voce["impronta"], "--storico", str(STORICO),
                    "--max-turni", str(MAX_TURNI)]
