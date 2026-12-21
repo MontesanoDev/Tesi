@@ -20,7 +20,8 @@ può rilanciare dopo un'interruzione.
 Dalla cartella «valutazione sperimentale»:
 
     /home/montesano/tesi/backend/.venv/bin/python laboratorio/serie_sviluppo.py \
-        [--giro 2026-12-16|2026-12-17|test-terzi-2026-12-18] [--prova]
+        [--giro 2026-12-16|2026-12-17|test-terzi-2026-12-18|sensibilita-polimi-2026-12-21] \
+        [--prova]
 
 Con --prova stampa solo l'ordine delle run. Prima di ogni run, oltre al tetto, la serie si
 ferma se la spesa più la run più cara vista finora lo supererebbe.
@@ -91,6 +92,18 @@ GIRI = {
                                                   "marina-all3-v1", "polimi-v1"]},
         "nota": "test 18/12/2026: set di enti terzi, v6-finale e v4-misurato, 5 run per caso in "
                 "sequenza, copioni del set"},
+    # Analisi di sensibilità post-hoc (21/12/2026), separata dalla misura finale: solo
+    # Politecnico, copione del set più la voce «decisione già comunicata» dell'errata del 16/12
+    # (~/tesi-test/lab/DEVIAZIONE-COPIONE.md). Serie e storico propri.
+    "sensibilita-polimi-2026-12-21": {
+        "storico": "test-terzi/sensibilita-polimi/storico-sensibilita-polimi.csv",
+        "registro": "sensibilita-polimi-2026-12-21.log", "tetto": 1.0,
+        "cartella_casi": "/home/montesano/tesi-test/lab/casi-sensibilita",
+        "serie": {"v4": "sensibilita-polimi-v4", "v6-finale": "sensibilita-polimi-v6-finale"},
+        "casi": {"polimi-v1": ["v6-finale", "v4"]},
+        "etichette": ["copione=polimi-copione-v1.1", "analisi=sensibilita-post-hoc"],
+        "nota": "sensibilità post-hoc 21/12/2026: Politecnico, v6-finale e v4-misurato, 5 run per "
+                "versione in sequenza, copione del set più la voce «decisione già comunicata»"},
 }
 GIRO = GIRI["2026-12-15"]
 STORICO = CARTELLA / GIRO["storico"]
@@ -201,7 +214,8 @@ def main() -> int:
                    "--serie", serie(v), "--run", str(run), "--nota", GIRO["nota"],
                    "--etichetta", f"versione={v}", "--etichetta", f"tag={voce['tag']}",
                    "--impronta", voce["impronta"], "--storico", str(STORICO),
-                   "--max-turni", str(MAX_TURNI)]
+                   "--max-turni", str(MAX_TURNI),
+                   *sum((["--etichetta", e] for e in GIRO.get("etichette", [])), [])]
         ambiente = {k: x for k, x in os.environ.items()
                     if not k.startswith(("MAPI_", "DEEPSEEK_"))} | {"LAB_BACKEND": voce["backend"]}
         registra(f"[{i}/{len(ordine)}] {v} {caso} run {run}: avvio (spesi {gia:.3f} USD)")

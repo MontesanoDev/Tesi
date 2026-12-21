@@ -73,13 +73,16 @@ def _testo(valore, n=70) -> str:
     return testo if len(testo) <= n else testo[:n - 1] + "…"
 
 
-def interrotte(righe: list[dict]) -> list[dict]:
-    """Run con la cartella ma senza riga nello storico, con il costo ricostruito dalla sessione."""
+def interrotte(righe: list[dict], serie: str = "test-terzi-*") -> list[dict]:
+    """Run con la cartella ma senza riga nello storico, con il costo ricostruito dalla sessione.
+
+    serie: modello del nome delle serie del giro (sensibilita_test.py usa le proprie).
+    """
     import sqlite3
 
     presenti = {r["cartella"] for r in righe}
     nuove = []
-    for esecuzione in sorted(CARTELLA.glob("esecuzioni/serie-test-terzi-*/*-run*/esecuzione.json")):
+    for esecuzione in sorted(CARTELLA.glob(f"esecuzioni/serie-{serie}/*-run*/esecuzione.json")):
         cartella = esecuzione.parent
         relativa = str(cartella.relative_to(CARTELLA))
         if relativa in presenti:
@@ -102,10 +105,10 @@ def interrotte(righe: list[dict]) -> list[dict]:
     return nuove
 
 
-def leggi(storico: Path, casi: Path) -> tuple[list[dict], dict]:
+def leggi(storico: Path, casi: Path, serie: str = "test-terzi-*") -> tuple[list[dict], dict]:
     with storico.open(newline="", encoding="utf-8") as f:
         righe = list(csv.DictReader(f))
-    righe += interrotte(righe)
+    righe += interrotte(righe, serie)
     gold = {}
     for r in righe:
         r["versione"] = r.get("et_versione") or r["serie"].removeprefix("test-terzi-")
