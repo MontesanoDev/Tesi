@@ -177,6 +177,8 @@ def recover(data, audit, layout, project_id, sources):
     result['factual_recovery'] = {'backend_revision': 13, 'fields': recovered,
                                  'MODEL_conditions_and_proposals_unchanged': True}
     result['counts'] = dict(Counter(f['validation'] for f in result['fields']))
+    # Only binding checks have a result; the card marker left by the role-holder pass
+    # (ADR-22) carries just the original errors and is not a check (v6.0.1).
     result['binding_checks'] = dict(Counter(f['subject_binding']['result']
-        for f in result['fields'] if 'subject_binding' in f))
+        for f in result['fields'] if 'result' in (f.get('subject_binding') or {})))
     return result
