@@ -1191,6 +1191,9 @@ Sintesi:
    scarta dati veri.
 5. Un'eccezione del motore (KeyError nel recupero fattuale) ha interrotto 1 run su 20 di
    v6-finale. Report fuori Git in `valutazione sperimentale/test-terzi/REPORT.md`.
+6. **v6.0.1 (21/12/2026).** Il KeyError, emerso nella misura finale, è stato corretto dopo, nel tag
+   `v6.0.1` (commit 2e829e6 sopra `v6-finale`, con un test che riproduce il caso). Le run del set
+   non sono state ripetute con questa versione: i risultati del test restano riferiti a v6-finale.
 
 ---
 
