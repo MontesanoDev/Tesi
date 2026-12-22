@@ -1194,6 +1194,11 @@ Sintesi:
 6. **v6.0.1 (21/12/2026).** Il KeyError, emerso nella misura finale, è stato corretto dopo, nel tag
    `v6.0.1` (commit 2e829e6 sopra `v6-finale`, con un test che riproduce il caso). Le run del set
    non sono state ripetute con questa versione: i risultati del test restano riferiti a v6-finale.
+7. **Sensibilità post-hoc (22/12/2026), separata dalla misura.** Su Politecnico, con il copione del set
+   più la voce «decisione già comunicata» (deviazione del simulatore, non del motore), 5+5 run danno
+   F1 0,823 per v6-finale e 0,159 per v4. La F1 macro ricalcolata è 0,724 contro 0,368, con
+   differenza +0,356 (IC +0,293 … +0,415). La voce è servita in 2 run su 5 di v6-finale; nelle
+   altre il sistema non ha chiesto conferme. La misura principale non cambia.
 
 ---
 
