@@ -2,6 +2,7 @@
 after the analysis."""
 
 import json
+import re
 from io import BytesIO
 
 import pytest
@@ -57,7 +58,7 @@ def form():
     return stream.getvalue()
 
 
-async def analyzed(api, monkeypatch):
+async def analyzed(api, monkeypatch, analysis=analysis):
     uploaded = (await api.post("/api/projects/alpha/forms",
                                files={"file": ("modulo.docx", form())})).json()
     await source(api, SOURCE + PERSON, name="societa.md")
@@ -417,3 +418,35 @@ async def test_the_chat_question_names_the_documented_values_to_choose_from(
     [card] = [q for q in state["global_compilation"]["schede"]["domande"]
               if q["id"] == slot["key"]]
     assert [o["etichetta"] for o in card["opzioni"]] == ["01234560981", "BA-654321"]
+
+
+@pytest.mark.anyio
+async def test_a_designation_under_a_condition_of_its_own_clause_reaches_the_draft(
+    api, provider, monkeypatch,
+):
+    """Real run of 22/12/2026: the names and the box were registered, but the condition they
+    confirm («in caso di conferimento…») was lost at the derivation and the draft had neither."""
+    def conditional(inp):
+        result = analysis(inp)
+        clause = next(p for b in inp["form"]["blocks"] for p in b["paragraphs"]
+                      if DESIGNATION.strip() in p["text"])
+        texts = [p for b in inp["form"]["blocks"] for p in b["paragraphs"]]
+        lines = [re.search(r"\[\[(.+?)\]\]", p["text_with_fields"])[1]
+                 for p in texts[texts.index(clause) + 1:][:2]]
+        result["conditions"]["incarico"] = {
+            "form": {"paragraph_id": clause["id"], "quote": DESIGNATION.strip()},
+            "aspect": "other", "operator": "semantic", "fact_ids": [],
+            "reason": "Vale in caso di incarico",
+            "scope": [{"kind": "candidate", "id": c} for c in lines]}
+        return result
+
+    s, calls = await analyzed(api, monkeypatch, conditional)
+    s = await send(api, s, (find(s, "conferimento", "testo"), text("Ada Neri, Ugo Bianchi")),
+                   (find(s, "conferimento", "si_no"), "si"))
+    names = {c for c, v in users(s).items() if v in {"Ada Neri", "Ugo Bianchi", True}}
+    assert len(names) == 3
+    assert names <= set(dialogue.export_selection(s)[2])
+    # A later answer derives everything again: they stay.
+    s = await send(api, s, (find(s, "Luogo e data"), text("Bari, 15/10/2026")))
+    assert names <= set(dialogue.export_selection(s)[2])
+    assert not calls["analysis"] and not calls["narrator"]

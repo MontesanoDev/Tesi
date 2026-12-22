@@ -745,6 +745,18 @@ def imply_authorized(data):
     return changed
 
 
+def imply_decided(data):
+    """A written decision keeps confirming its own clause («in case of …, the persons are:»).
+
+    `write_decision` implies it once, but every derivation drops the implied receipts and makes
+    them again from their origin: without this one the names are registered and never exported."""
+    from app.compilation_user_decisions import imply_clause
+
+    for key, receipt in list(data["dialogue"].setdefault("answers", {}).items()):
+        if receipt.get("written_fields") and receipt.get("write_authorized"):
+            imply_clause(data, receipt, {**receipt, "key": key.removesuffix(BOX)})
+
+
 def rederive(db, row, state):
     """The audit of the current receipts, until the receipts it implies no longer change it."""
     from app import compilation_conversation as conversation
@@ -765,6 +777,7 @@ def rederive(db, row, state):
         conversation.imply_branch_choices(data)
         conversation.imply_option_identity(data)
         imply_authorized(data)
+        imply_decided(data)
         same_clause(data)
         if _receipts(data) == before:
             break

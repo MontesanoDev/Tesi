@@ -268,6 +268,7 @@ successiva a quella del lavoro.
 | 14 dic | Congelamento del motore misurato (tag `v4-misurato`); decisioni ADR-17…ADR-21 e branch `v5-generico` (tag `rilascio/v5-generico`) |
 | 15 dic | Branch `v6` (tag `rilascio/v6`): schede persona, ruoli alla data, copertura del dialogo, designazioni scritte, narratore compatto (ADR-22…ADR-27); Fase 5 in pausa |
 | 16 dic | Run di sviluppo v4/v6 (60 run); v6.1 (tag `rilascio/v6.1`): una decisione della richiesta iniziale non si chiede di nuovo (ADR-28) |
+| 22 dic | Branch `v7-dialogo` da v6.0.1, dopo la misura finale: domande in una scheda strutturata dietro un flag (ADR-29) |
 
 ### 4.2 Versioni del motore di compilazione
 
@@ -287,6 +288,7 @@ successiva a quella del lavoro.
 | `sezioni-2026-12-14` | 14 dic | Profilo del branch `v5-generico`: scelte e nome del firmatario dal registro, luogo e data, soggetto dalla clausola, regole specifiche rimosse (ADR-17…ADR-21) |
 | `sezioni-2026-12-15` | 15 dic | Profilo del tag `rilascio/v6` (flag `dialogue_coverage_revision`): ADR-22…ADR-27 |
 | `sezioni-2026-12-16` | 16 dic | Profilo attuale (branch `v6`, tag `rilascio/v6.1`, flag `initial_request_revision`): ADR-28 |
+| v7-dialogo | 22 dic | Stesso motore di v6.0.1; con `MAPI_DIALOGO_A_SCHEDE=1` dialogo a schede (ADR-29) |
 
 **Tag di rilascio** (rinominati il 15 dicembre, stessi commit): `rilascio/v5-generico` (prima `v5-generico`) e `rilascio/v6` (prima `v6`). I branch `v5-generico` e `v6` restano con il loro nome.
 
@@ -1012,10 +1014,34 @@ Regole generalizzate:
   - una dichiarazione mostra la clausola intera, non è mai preselezionata e non c'è un «accetta
     tutto»; il testo libero passa ancora dal router e dalla guardia;
   - `POST …/bozza` esporta in ogni momento, sempre come bozza.
-- **Limite noto:** il difetto delle autorizzazioni resta in `v6-finale`, in v6.0.1 e a flag spento,
-  dove il comportamento non doveva cambiare. A flag acceso la scheda registra la risposta sulla
-  clausola del modulo.
-- **Misura:** da completare: confronto reale su Minervino e Cesano, a flag spento e acceso.
+- **Difetti della v6 trovati, corretti solo a flag acceso.** Restano in `v6-finale`, in v6.0.1 e a
+  flag spento, dove il comportamento non doveva cambiare:
+  - le autorizzazioni non si possono dare (sopra);
+  - i professionisti designati e la loro casella possono risultare registrati e non finire nella
+    bozza. Succede quando l'analisi mette quelle righe sotto una condizione della loro stessa
+    clausola («in caso di conferimento dell'incarico…»): la conferma implicita data dalla risposta
+    si perde al ricalcolo (`imply_label_receipts`). Condizione presente in 3 delle 5 run v6.1 di
+    Minervino (2, 3 e 5), tutte e tre senza esecutori. È emerso nella prima run reale con la
+    scheda; ora `imply_decided` ricrea la conferma a ogni ricalcolo.
+- **Misura (22 dicembre 2026, DeepSeek ufficiale, stesso copione):** una run per caso a flag
+  spento; a flag acceso la run dopo la correzione delle designazioni.
+
+  | | Minervino spento | Minervino acceso | Cesano spento | Cesano acceso |
+  |---|---|---|---|---|
+  | Turni dell'utente (bozza compresa) | 3 | 3 | 3 | 2 |
+  | Risposte valide rifiutate | 1 | 0 | 2 | 0 |
+  | Chiamate LLM nel dialogo | 11 | 0 | 9 | 0 |
+  | Attesa nel dialogo (s) | 35,5 | 6,4 | 12,8 | 1,1 |
+  | Campi compilati | 66 | 67 | 4 | 5 |
+  | Errati / indebiti | 3 / 0 | 3 / 0 | 0 / 0 | 0 / 0 |
+  | F1 | 0,947 | 0,955 | 0,471 | 0,556 |
+
+  L'attesa è quella delle risposte e della bozza; a flag spento si aggiunge il narratore, circa 5 s
+  a Minervino e 2 s a Cesano. Con una sola run per caso le differenze di campi e F1 rientrano
+  nella variabilità dell'analisi: il campo in più di Minervino e la casella in più di Cesano non
+  vengono dalla scheda. I 3 errati di Minervino sono i nomi designati, che il gold vuole con titolo
+  e prestazioni. La prima run di Minervino a flag acceso, prima della correzione, aveva perso
+  esecutori e casella (60 campi). Costo totale delle sei run: 0,74 $.
 - **Stato:** branch `v7-dialogo`, non unito; in attesa della prova dell'utente.
 
 ### Decisioni minori
