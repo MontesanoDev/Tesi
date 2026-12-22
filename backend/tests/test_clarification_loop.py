@@ -182,6 +182,7 @@ def text_of(data):
     return "\n".join(p.text for p in Document(BytesIO(data)).paragraphs)
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_clarification_naming_the_slot_is_accepted_after_the_condition_was_confirmed(
     api, provider, monkeypatch,
@@ -207,6 +208,7 @@ async def test_a_clarification_naming_the_slot_is_accepted_after_the_condition_w
     assert (await api.get(url)).content == first  # The previous draft is preserved.
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_really_ambiguous_destination_is_refused_and_not_asked_again(
     api, provider, monkeypatch,
@@ -234,6 +236,7 @@ async def test_a_really_ambiguous_destination_is_refused_and_not_asked_again(
     assert "Puoi precisare" not in routed.decision.answer and s["version"] == version
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_scope_refusal_on_a_confirmed_condition_names_the_field_when_repeated(
     api, provider, monkeypatch,

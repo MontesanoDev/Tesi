@@ -990,6 +990,34 @@ Regole generalizzate:
   trovare una scelta scritta con parole diverse dal modulo: la domanda resta allora aperta.
 - **Stato:** in vigore dal profilo `sezioni-2026-12-16`.
 
+### ADR-29. Dialogo a schede, dietro un flag
+
+- **Data:** 22 dicembre 2026. Versione successiva alla misura: i risultati della tesi restano
+  riferiti a `v6-finale`.
+- **Contesto:** nelle 30 run di sviluppo salvate un turno costa in media 3,0 chiamate al modello e
+  5,9 s, e 0,7 risposte valide per compilazione vengono rifiutate. Quasi tutte (16 su 22) sono
+  autorizzazioni impossibili da dare: la domanda viene accorciata per l'utente e poi confrontata
+  con quella intera. Tabella e cause in `docs/DIAGNOSI-DIALOGO-V7.md`.
+- **Decisione:**
+  - con `MAPI_DIALOGO_A_SCHEDE=1` una sessione nuova riceve `dialogo_a_schede`; senza la
+    variabile tutto resta come in v6.0.1, e le sessioni esistenti non cambiano;
+  - le domande aperte sono dati (`global_compilation.schede`): tipo, etichetta, opzioni con id,
+    clausola intera, campi sbloccati, valore proposto con la fonte; al massimo cinque per volta,
+    prima quelle che sbloccano più campi;
+  - `POST …/risposte` accetta più risposte in un invio e le controlla senza modello (id, opzione,
+    formato); se una non va, nulla si salva e l'errore torna accanto alla sua domanda. Le ricevute
+    sono le stesse della chat, con prova `STRUCTURED_ANSWER`;
+  - le domande rimaste si ricalcolano una volta sola; una domanda decisa torna solo se l'utente
+    la riapre, e «Lascia vuoto» è una decisione;
+  - una dichiarazione mostra la clausola intera, non è mai preselezionata e non c'è un «accetta
+    tutto»; il testo libero passa ancora dal router e dalla guardia;
+  - `POST …/bozza` esporta in ogni momento, sempre come bozza.
+- **Limite noto:** il difetto delle autorizzazioni resta in `v6-finale`, in v6.0.1 e a flag spento,
+  dove il comportamento non doveva cambiare. A flag acceso la scheda registra la risposta sulla
+  clausola del modulo.
+- **Misura:** da completare: confronto reale su Minervino e Cesano, a flag spento e acceso.
+- **Stato:** branch `v7-dialogo`, non unito; in attesa della prova dell'utente.
+
 ### Decisioni minori
 
 | Decisione | Data | Note |

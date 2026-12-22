@@ -123,7 +123,15 @@ def new_session_flags():
         return historical_flags()
     if profile in PREVIOUS:
         return {**PREVIOUS[profile], "compilation_profile": profile}
-    return {**SECTIONS, "compilation_profile": PROFILE_NAME}
+    return {**SECTIONS, "compilation_profile": PROFILE_NAME, **card_flags()}
+
+
+def card_flags():
+    """v7: structured cards (compilation_cards.py), off unless the server asks for them. The
+    analysis profile keeps its name and revisions: only the dialogue changes."""
+    from app.compilation_cards import ENVIRONMENT, FLAG
+
+    return {FLAG: 1} if os.environ.get(ENVIRONMENT) == "1" else {}
 
 
 def historical_flags():

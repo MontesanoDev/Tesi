@@ -1,4 +1,6 @@
 import type {
+  CardAnswer,
+  CardAnswerError,
   CompilationSession,
   CompilationSessionSummary,
   CompilationFieldInput,
@@ -62,6 +64,21 @@ function errorDetailMessage(detail: unknown): string | null {
   return null
 }
 
+// The answers of a card the backend refused, each with what to correct.
+export class CardAnswersError extends Error {
+  readonly answers: CardAnswerError[]
+
+  constructor(message: string, answers: CardAnswerError[]) {
+    super(message)
+    this.answers = answers
+  }
+}
+
+function refusedAnswers(detail: unknown): CardAnswerError[] | null {
+  const answers = detail && typeof detail === 'object' && (detail as Record<string, unknown>).risposte
+  return Array.isArray(answers) ? answers as CardAnswerError[] : null
+}
+
 async function requestResponse(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers)
   if (init?.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
@@ -77,9 +94,9 @@ async function requestResponse(path: string, init?: RequestInit): Promise<Respon
     const detail = payload && typeof payload === 'object' && 'detail' in payload
       ? (payload as { detail: unknown }).detail
       : null
-    throw new Error(
-      errorDetailMessage(detail) ?? `Richiesta non riuscita (${response.status})`,
-    )
+    const message = errorDetailMessage(detail) ?? `Richiesta non riuscita (${response.status})`
+    const refused = refusedAnswers(detail)
+    throw refused ? new CardAnswersError(message, refused) : new Error(message)
   }
 
   return response
@@ -221,6 +238,14 @@ export const api = {
   finalizeCompilationSession: (projectId: string, sessionId: string, version: number, allowUnresolved: boolean, signal?: AbortSignal) =>
     request<CompilationSession>(`/projects/${projectId}/compilation-sessions/${encodeURIComponent(sessionId)}/finalize`, {
       method: 'POST', signal, body: JSON.stringify({ version, allow_unresolved: allowUnresolved }),
+    }),
+  answerCompilationCards: (projectId: string, sessionId: string, version: number, risposte: CardAnswer[], signal?: AbortSignal) =>
+    request<CompilationSession>(`/projects/${projectId}/compilation-sessions/${encodeURIComponent(sessionId)}/risposte`, {
+      method: 'POST', signal, body: JSON.stringify({ version, risposte }),
+    }),
+  draftCompilationCards: (projectId: string, sessionId: string, version: number, signal?: AbortSignal) =>
+    request<CompilationSession>(`/projects/${projectId}/compilation-sessions/${encodeURIComponent(sessionId)}/bozza`, {
+      method: 'POST', signal, body: JSON.stringify({ version }),
     }),
   generateGlobalDraft: (projectId: string, sessionId: string, version: number,
     candidateIds: string[], confirmedConditions: string[], signal?: AbortSignal) =>

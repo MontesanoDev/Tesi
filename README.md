@@ -64,6 +64,9 @@ Tutto si configura dall'interfaccia, in **Impostazioni generali**; il file `.env
 - **Dati.** Database, file caricati e conoscenza aziendale sono in `backend/data/`, esclusa da
   Git. I percorsi si cambiano con `MAPI_DB_PATH`, `MAPI_STORAGE_PATH` e `MAPI_KNOWLEDGE_PATH`. Per
   recuperare le chiavi da un backup serve anche il file `.ai-key` accanto al database.
+- **Dialogo a schede (sperimentale).** `MAPI_DIALOGO_A_SCHEDE=1 ./start.sh`: le nuove compilazioni
+  mostrano le domande in una scheda con pulsanti e campi, con un solo invio. Senza la variabile non
+  cambia nulla; una sessione già aperta resta com'è.
 
 ## Uso
 

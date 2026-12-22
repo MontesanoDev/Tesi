@@ -166,8 +166,62 @@ export interface CompilationSessionField {
   requirement: { name: string; person_role: string; form_quote: string } | null
 }
 
+export interface CardSource { nome: string; citazione: string }
+
+export interface CardField {
+  id: string
+  etichetta: string
+  valore: string | null
+  fonte: CardSource | null
+  alternative?: string[]
+}
+
+export interface CardQuestion {
+  id: string
+  tipo: 'si_no' | 'scelta_singola' | 'scelta_multipla' | 'testo' | 'data'
+  argomento: string
+  etichetta: string
+  clausola: string
+  opzioni: { id: string; etichetta: string; fonte?: CardSource | null; disponibile?: boolean }[]
+  campi: CardField[]
+  proposto: { valore: string; fonte: CardSource | null } | null
+  dichiarazione: boolean
+  nota: string
+  sblocca: number
+}
+
+export interface CardGivenAnswer {
+  id: string
+  etichetta: string
+  clausola: string
+  argomento: string
+  risposta: string
+  origine: 'richiesta' | 'scheda' | 'chat'
+  domanda: CardQuestion | null
+}
+
+export interface CompilationCardsState {
+  domande: CardQuestion[]
+  altre: number
+  argomenti: Record<string, string>
+  risposte: CardGivenAnswer[]
+  avanzamento: { compilati: number; da_decidere: number; vuoti: number; totale: number }
+  nuovi: CardField[]
+}
+
+export interface CardAnswer {
+  id_domanda: string
+  id_opzione?: string
+  id_opzioni?: string[]
+  valore?: string
+}
+
+export interface CardAnswerError { id_domanda: string; errore: string }
+
 export interface CompilationSession extends CompilationSessionSummary {
   global_compilation?: {
+    // v7: open questions as structured data, only for sessions created with cards.
+    schede?: CompilationCardsState | null
     dialogue?: {
       phase: 'PENDING' | 'READY'; message?: string; user_turns?: number
       // Full FORM text of a question, kept out of the message and shown on request.

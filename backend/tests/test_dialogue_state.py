@@ -435,6 +435,7 @@ def person_context(s, recorded=None):
     return context
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_person_request_with_no_name_recorded_writes_the_name_only(
     api, provider, monkeypatch,
@@ -448,6 +449,7 @@ async def test_a_person_request_with_no_name_recorded_writes_the_name_only(
                                 "user_quote": PERSON_MESSAGE}]
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_person_request_about_another_person_is_no_correction_made_here(
     api, provider, monkeypatch,
@@ -566,6 +568,7 @@ async def rest_flow(s, monkeypatch, message, plans):
     return sessions.get_session("alpha", s["id"]), text, command, calls
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_part_the_first_pass_dropped_reaches_its_destination(api, provider, monkeypatch):
     s = await analyzed(api, monkeypatch)
@@ -584,6 +587,7 @@ async def test_a_part_the_first_pass_dropped_reaches_its_destination(api, provid
     assert len(accepted) >= 2, "one message, one receipt with both parts"
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_message_fully_routed_costs_no_second_pass(api, provider, monkeypatch):
     s = await analyzed(api, monkeypatch)
@@ -595,6 +599,7 @@ async def test_a_message_fully_routed_costs_no_second_pass(api, provider, monkey
     assert len(calls) == 1
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_what_the_second_pass_cannot_place_is_said(api, provider, monkeypatch):
     s = await analyzed(api, monkeypatch)
@@ -607,6 +612,7 @@ async def test_what_the_second_pass_cannot_place_is_said(api, provider, monkeypa
     assert condition_target(s2)["key"] not in s2["global_compilation"]["dialogue"]["answers"]
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_the_previous_profile_has_no_second_pass(api, provider, monkeypatch):
     s = await analyzed(api, monkeypatch)
@@ -622,6 +628,7 @@ async def test_the_previous_profile_has_no_second_pass(api, provider, monkeypatc
     assert len(calls) == 1
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_the_second_reading_cannot_answer_a_question_the_user_has_not_seen(
     api, provider, monkeypatch,
@@ -640,6 +647,7 @@ async def test_the_second_reading_cannot_answer_a_question_the_user_has_not_seen
     assert "Non ho registrato questa parte del messaggio" in text
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_deferring_an_extension_keeps_the_confirmation_already_given(
     api, provider, monkeypatch,
@@ -681,6 +689,7 @@ async def test_deferring_an_extension_keeps_the_confirmation_already_given(
     assert "i dati collegati" in text
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_numbered_option_with_no_choice_open_is_not_written_anywhere(
     api, provider, monkeypatch,

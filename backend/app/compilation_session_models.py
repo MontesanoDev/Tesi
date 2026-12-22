@@ -10,6 +10,7 @@ from app.requirement_checks import Requirement
 BATCH_SIZE = 12
 RESOLUTION_TIMEOUT = 180
 LEASE_SECONDS = 240
+MAX_ANSWERS = 40  # Of one card submission.
 FieldStatus = Literal[
     "PENDING",
     "RESOLVED",
@@ -30,6 +31,26 @@ class CreateSession(StrictModel):
 
 class RevisionRequest(StrictModel):
     version: int = Field(ge=1)
+
+
+class CardAnswer(StrictModel):
+    """One answer of the card: an option (or several), or a value. `lascia_vuoto` is an option
+    of every question."""
+
+    id_domanda: str = Field(min_length=1, max_length=120)
+    id_opzione: str | None = Field(default=None, min_length=1, max_length=120)
+    id_opzioni: list[str] | None = Field(default=None, min_length=1, max_length=32)
+    valore: str | None = Field(default=None, min_length=1, max_length=1500)
+
+    @model_validator(mode="after")
+    def one_answer(self):
+        if sum(v is not None for v in (self.id_opzione, self.id_opzioni, self.valore)) != 1:
+            raise ValueError("Indica una sola tra id_opzione, id_opzioni e valore")
+        return self
+
+
+class CardAnswersRequest(RevisionRequest):
+    risposte: list[CardAnswer] = Field(min_length=1, max_length=MAX_ANSWERS)
 
 
 class ResolveRequest(RevisionRequest):

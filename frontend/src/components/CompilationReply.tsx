@@ -46,11 +46,14 @@ export function CompilationReply({ session, response, pending, processing, locke
   if (pending) return null
   // A global draft lives in the one bar above the composer, not in every reply.
   const draftInBar = session.engine === 'global' && Boolean(session.last_generation)
-  const state = processing || draftInBar ? null : compilationState(session)
+  const withCards = Boolean(session.global_compilation?.schede)
+  const status = processing || draftInBar ? null : compilationState(session)
+  // The card already says what is open: only an incomplete analysis is still worth a note.
+  const state = withCards && !status?.notes.length ? null : status
   const dialogue = session.global_compilation?.dialogue
   // Only beside the dialogue message these questions belong to, never a stale or other reply.
   const details = session.engine === 'global' && !processing && !error && !session.chat?.paused
-    && session.global_compilation?.phase === 'REVIEW' && dialogue?.phase === 'READY'
+    && session.global_compilation?.phase === 'REVIEW' && dialogue?.phase === 'READY' && !withCards
     && response?.compilation?.action !== 'clarify'
     && (!response?.compilation || response.compilation.session_id === session.id)
     ? (dialogue.question?.slots ?? []).filter((slot) => slot.details?.length) : []

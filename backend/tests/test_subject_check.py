@@ -220,6 +220,7 @@ def test_company_seat_and_personal_place_are_not_interchangeable(scope, message,
     assert bool(found) is refused
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_value_of_another_company_is_refused_before_any_write_and_says_why(
     api, provider, monkeypatch,
@@ -235,6 +236,7 @@ async def test_a_value_of_another_company_is_refused_before_any_write_and_says_w
     assert not values(s) and s["version"] == version
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_the_guard_receives_the_expected_subject_outside_the_receipt_digest(
     api, provider, monkeypatch,
@@ -368,6 +370,7 @@ def test_homonyms_suspend_the_proposal_and_ask_which_person():
         question.question)
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_correct_clarification_on_the_same_session_still_writes_the_docx(
     api, provider, monkeypatch,

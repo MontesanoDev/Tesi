@@ -27,6 +27,12 @@ from app.compilation_sessions import validate_value
 
 
 def _signatory_groups(data):
+    from app.compilation_cards import form_fact
+
+    return form_fact(data, "signatories", _read_signatory_groups)
+
+
+def _read_signatory_groups(data):
     from app.compilation_signatory_form import inline_signatory_names, signatory_groups
 
     groups = signatory_groups(data["catalog"])
