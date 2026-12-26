@@ -1,4 +1,4 @@
-import type { CardAnswer, CardGivenAnswer, CardQuestion } from './types'
+import type { CardAnswer, CardGivenAnswer, CardQuestion, CompilationCardsState } from './types'
 
 export const EMPTY = 'lascia_vuoto'
 export const OTHER = 'altra_persona'
@@ -37,6 +37,15 @@ export function cardAnswer(question: CardQuestion, draft: CardDraft): CardAnswer
   }
   return question.tipo === 'scelta_multipla' ? { id_domanda: question.id, id_opzioni: draft.options }
     : { id_domanda: question.id, id_opzione: draft.options[0] }
+}
+
+// A session saved before the cards had optional groups, marked blanks and distinct counters: it
+// stays readable as it is, and its first answer brings it to the current shape.
+export function currentCard(saved: CompilationCardsState): CompilationCardsState {
+  const question = (item: CardQuestion): CardQuestion => ({ ...item, spazi: item.spazi ?? [] })
+  return { ...saved, domande: saved.domande.map(question), facoltative: (saved.facoltative ?? []).map(question),
+    risposte: saved.risposte.map((answer) => ({ ...answer, domanda: answer.domanda && question(answer.domanda) })),
+    avanzamento: { ...{ a_mano: 0, lasciati_vuoti: 0, senza_dato: 0, non_chiesti: 0 }, ...saved.avanzamento } }
 }
 
 // The clause in pieces: text and blanks, with the blanks of the question marked.

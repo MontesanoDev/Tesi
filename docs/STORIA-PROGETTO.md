@@ -1065,6 +1065,26 @@ Regole generalizzate:
 - **Limite che resta nell'analisi.** Nella riga del firmatario di Cesano 7 dati su 15 (studio,
   partita IVA, recapiti) esistono nelle fonti ma sono dell'azienda: l'analisi non li propone, o la
   verifica del soggetto li respinge. La scheda li mostra senza dato e non aggira il controllo.
+- **Misura del 26 dicembre (una run per caso, stesso copione, 0,26 $ in tutto):** a confronto con
+  la run a flag spento del 22 dicembre.
+
+  | | Minervino spento | Minervino acceso | Cesano spento | Cesano acceso |
+  |---|---|---|---|---|
+  | Precision | 0,955 | 0,940 | 1,000 | 1,000 |
+  | Recall | 0,940 | 0,940 | 0,308 | 0,385 |
+  | F1 | 0,947 | 0,940 | 0,471 | 0,556 |
+  | Errati / indebiti | 3 / 0 | 4 / 0 | 0 / 0 | 0 / 0 |
+  | Turni (bozza compresa) | 3 | 3 | 3 | 3 |
+  | Attesa nel dialogo (s) | 35,5 | 5,5 | 12,8 | 1,2 |
+
+  Con una run per caso le differenze di F1 rientrano nella variabilità dell'analisi. Il quarto
+  errato di Minervino è «ingegnere» con la minuscola, scritto dall'analisi; gli altri tre sono i nomi
+  designati, come prima. A Cesano un turno è un invio respinto per un errore dell'operatore
+  automatico (dati aggiuntivi su un sì/no), poi corretto nel laboratorio.
+- **Limite emerso nella misura.** Le sei forme di partecipazione di Cesano diventano una domanda
+  sola quando l'analisi le riconosce come gruppo: succede in 8 delle 19 run da v6 in poi. Quando
+  manca, la scheda chiede «Questa voce del modulo vale per voi?» per la sola opzione con un dato;
+  il sì scrive la denominazione e non spunta la casella. Causa nell'analisi, non aggirata.
 - **Stato:** branch `v7-dialogo`, non unito; in attesa della seconda prova dell'utente.
 
 ### Decisioni minori

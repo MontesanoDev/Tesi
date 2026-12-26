@@ -151,6 +151,14 @@ describe('CompilationCard', () => {
     expect(screen.getByText(long + ' fine').closest('details')).toBeNull()
   })
 
+  it('apre ancora una sessione salvata con il formato precedente delle schede', () => {
+    const { facoltative: _none, ...before } = cardsState({ domande: [question({ id: 'field:p1', clausola: 'Il sottoscritto' })] })
+    const { spazi: _blanks, ...old } = before.domande[0]
+    show(cardsSession({ ...before, domande: [old], avanzamento: { compilati: 2, da_decidere: 7, vuoti: 79, totale: 88 } } as never))
+    expect(screen.getByRole('status')).toHaveTextContent('2 compilati7 da decidere')
+    expect(group('Domanda')).toHaveTextContent('Il sottoscritto')
+  })
+
   it('invia insieme solo le risposte date, una per domanda', async () => {
     const { onAnswer } = show()
     fireEvent.click(within(group('Questa parte del modulo vale nel vostro caso?')).getByLabelText('Sì'))

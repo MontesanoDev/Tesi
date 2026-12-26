@@ -62,9 +62,9 @@ async def traduci(profilo, copione, richiesta, domande, errori):
     return risposte, usage
 
 
-def corpo(risposta):
+def corpo(risposta, tipo):
     chiave = next(k for k in ("id_opzione", "id_opzioni", "valore") if risposta.get(k))
-    campi = {"campi": risposta["campi"]} if risposta.get("campi") else {}
+    campi = {"campi": risposta["campi"]} if tipo == "persona" and risposta.get("campi") else {}
     return {"id_domanda": risposta["id_domanda"], chiave: risposta[chiave], **campi}
 
 
@@ -160,9 +160,11 @@ async def esegui(a) -> int:
             usi.append(usage)
             for v in {r.get("voce") or "nessuna" for r in risposte}:
                 inviate[v] = inviate.get(v, 0) + 1
+            tipi = {d["id"]: d["tipo"] for d in domande}
             inizio = time.monotonic()
             r = await api.post(percorso + "/risposte", json={
-                "version": stato["version"], "risposte": [corpo(x) for x in risposte]})
+                "version": stato["version"], "risposte": [
+                    corpo(x, tipi[x["id_domanda"]]) for x in risposte]})
             secondi = time.monotonic() - inizio
             errori = r.json()["detail"]["risposte"] if r.status_code == 422 else []
             if not errori:

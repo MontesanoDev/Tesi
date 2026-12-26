@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { api } from '../api'
-import { byTopic, cardAnswer, clauseParts, draftOfAnswer, EMPTY, initialDraft, OTHER,
+import { byTopic, cardAnswer, clauseParts, currentCard, draftOfAnswer, EMPTY, initialDraft, OTHER,
   type CardDraft } from '../compilationCards'
 import type { CardAnswer, CardAnswerError, CardField, CardGivenAnswer, CardOption, CardQuestion, CardSource,
   CompilationCardsState, CompilationSession } from '../types'
@@ -212,7 +212,8 @@ export function CompilationCard({ session, locked, onAnswer, onDraft }: {
   onAnswer: (answers: CardAnswer[]) => Promise<{ saved: boolean; refused: CardAnswerError[] }>
   onDraft: () => Promise<CompilationSession | null>
 }) {
-  const card = session.global_compilation?.schede
+  const saved = session.global_compilation?.schede
+  const card = saved && currentCard(saved)
   const [drafts, setDrafts] = useState<Record<string, CardDraft>>({})
   const [editing, setEditing] = useState<string[]>([])
   const [errors, setErrors] = useState<Record<string, string>>({})
