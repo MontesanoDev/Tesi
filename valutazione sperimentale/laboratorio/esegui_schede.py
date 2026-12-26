@@ -35,10 +35,13 @@ modulo e ti mostra una scheda di domande. Rispondi a OGNI domanda usando SOLO qu
 la richiesta iniziale e le voci del copione: sono le decisioni dell'utente. Regole:
 - se una voce o la richiesta decide la domanda, traducila: id_opzione per si_no e scelta_singola, \
 id_opzioni (lista) per scelta_multipla, valore per testo e data (data come AAAA-MM-GG);
+- domanda di tipo persona: id_opzione della persona indicata, oppure valore con nome e cognome se \
+non è fra le opzioni. Aggiungi campi ({id del campo: valore}) SOLO per i dati che una voce dice;
 - nella scelta multipla seleziona solo le opzioni che la voce nomina, con la stessa fascia se \
 la fascia fa parte dell'opzione;
 - se la domanda ha un valore «proposto» con la fonte e nessuna voce lo contraddice, conferma quel \
 valore: la richiesta dice di usare i dati documentati;
+- una domanda con facoltativa=true si salta (non metterla fra le risposte) se nessuna voce la decide;
 - se né la richiesta né il copione decidono, id_opzione "lascia_vuoto". Non dedurre, non inventare;
 - non rispondere sì a una dichiarazione che il copione non conferma.
 Rispondi in JSON: {"risposte": [{"id_domanda": "...", "id_opzione" oppure "id_opzioni" oppure \
@@ -61,7 +64,8 @@ async def traduci(profilo, copione, richiesta, domande, errori):
 
 def corpo(risposta):
     chiave = next(k for k in ("id_opzione", "id_opzioni", "valore") if risposta.get(k))
-    return {"id_domanda": risposta["id_domanda"], chiave: risposta[chiave]}
+    campi = {"campi": risposta["campi"]} if risposta.get("campi") else {}
+    return {"id_domanda": risposta["id_domanda"], chiave: risposta[chiave], **campi}
 
 
 async def esegui(a) -> int:
@@ -150,7 +154,9 @@ async def esegui(a) -> int:
             scheda = (stato.get("global_compilation") or {}).get("schede") or {}
             if not scheda.get("domande"):
                 break
-            risposte, usage = await traduci(profilo, copione, richiesta, scheda["domande"], errori)
+            domande = [*scheda["domande"], *({**d, "facoltativa": True}
+                                             for d in scheda.get("facoltative", []))]
+            risposte, usage = await traduci(profilo, copione, richiesta, domande, errori)
             usi.append(usage)
             for v in {r.get("voce") or "nessuna" for r in risposte}:
                 inviate[v] = inviate.get(v, 0) + 1
@@ -164,6 +170,7 @@ async def esegui(a) -> int:
             print(f"  scheda {turno}: {len(risposte)} risposte, {r.status_code} in {secondi:.1f} s",
                   flush=True)
             turni.append({"turno": turno, "messaggio_sistema": None, "domande": scheda["domande"],
+                          "facoltative": scheda.get("facoltative", []),
                           "altre": scheda["altre"], "avanzamento": scheda["avanzamento"],
                           "risposte": risposte, "errori": errori, "voci": [], "secondi": round(secondi, 2),
                           "sistema": stato["global_compilation"]["dialogue"]["message"]})

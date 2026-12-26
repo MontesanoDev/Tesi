@@ -174,17 +174,34 @@ export interface CardField {
   valore: string | null
   fonte: CardSource | null
   alternative?: string[]
+  // Only in the box of the signer: the sources have no value, or one that is not this person's.
+  motivo?: 'assente' | 'scartato'
+}
+
+export interface CardOption {
+  id: string
+  etichetta: string
+  fonte?: CardSource | null
+  disponibile?: boolean
+  // A person: the role, and what is written for them.
+  dettaglio?: string
+  valori?: Record<string, { valore: string; fonte: CardSource | null }>
+  // An option of the FORM: the documented data printed beside it, and its indentation.
+  dati?: CardField[]
+  livello?: number
 }
 
 export interface CardQuestion {
   id: string
-  tipo: 'si_no' | 'scelta_singola' | 'scelta_multipla' | 'testo' | 'data'
+  tipo: 'si_no' | 'scelta_singola' | 'scelta_multipla' | 'testo' | 'data' | 'persona'
   argomento: string
   etichetta: string
   clausola: string
-  opzioni: { id: string; etichetta: string; fonte?: CardSource | null; disponibile?: boolean }[]
+  // Which of the ____ of the clause the question is about.
+  spazi: number[]
+  opzioni: CardOption[]
   campi: CardField[]
-  proposto: { valore: string; fonte: CardSource | null } | null
+  proposto: { valore: string; fonte: CardSource | null; etichetta?: string } | null
   dichiarazione: boolean
   nota: string
   sblocca: number
@@ -198,14 +215,17 @@ export interface CardGivenAnswer {
   risposta: string
   origine: 'richiesta' | 'scheda' | 'chat'
   domanda: CardQuestion | null
+  scelta?: { id_opzione?: string | null; valore?: string | null; campi?: Record<string, string> | null } | null
 }
 
 export interface CompilationCardsState {
   domande: CardQuestion[]
   altre: number
+  facoltative: CardQuestion[]
   argomenti: Record<string, string>
   risposte: CardGivenAnswer[]
-  avanzamento: { compilati: number; da_decidere: number; vuoti: number; totale: number }
+  avanzamento: { compilati: number; da_decidere: number; a_mano: number; lasciati_vuoti: number
+    senza_dato: number; non_chiesti: number; totale: number }
   nuovi: CardField[]
 }
 
@@ -214,6 +234,7 @@ export interface CardAnswer {
   id_opzione?: string
   id_opzioni?: string[]
   valore?: string
+  campi?: Record<string, string>
 }
 
 export interface CardAnswerError { id_domanda: string; errore: string }

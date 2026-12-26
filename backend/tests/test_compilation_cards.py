@@ -152,13 +152,14 @@ async def test_open_questions_are_structured_data(api, provider, monkeypatch):
     assert shown["altre"] == len(every(s)) - len(shown["domande"])
     for q in every(s):
         assert set(q) == {"id", "tipo", "argomento", "etichetta", "clausola", "opzioni", "campi",
-                          "proposto", "dichiarazione", "nota", "sblocca"}
-        assert q["tipo"] in {"si_no", "scelta_singola", "scelta_multipla", "testo", "data"}
+                          "proposto", "dichiarazione", "nota", "sblocca", "spazi"}
+        assert q["tipo"] in {"si_no", "scelta_singola", "scelta_multipla", "testo", "data",
+                             "persona"}
         assert q["argomento"] in cards.TOPICS and q["etichetta"]
         assert not (q["dichiarazione"] and q["proposto"])  # A declaration is never preselected.
         assert all("___" not in c["etichetta"] for c in q["campi"])
     counts = shown["avanzamento"]
-    assert counts["compilati"] + counts["da_decidere"] + counts["vuoti"] == counts["totale"]
+    assert sum(v for k, v in counts.items() if k != "totale") == counts["totale"]
     branch = next(q for q in every(s) if q["id"].startswith("condition:"))
     assert branch["clausola"] == CLAUSE and branch["opzioni"] == [
         {"id": "si", "etichetta": "Sì"}, {"id": "no", "etichetta": "No"}]
@@ -190,7 +191,7 @@ async def test_many_answers_in_one_submission_without_any_model_call(api, provid
     s, calls = await analyzed(api, monkeypatch)
     before = s["version"]
     branch = next(q for q in every(s) if q["id"].startswith("condition:"))
-    s = await send(api, s, (branch, "si"), (find(s, "sottoscritto", "testo"), text("Ada Neri")),
+    s = await send(api, s, (branch, "si"), (find(s, "sottoscritto", "persona"), text("Ada Neri")),
                    (find(s, "corrispondono"), "no"),
                    (find(s, "Luogo e data"), text("Bari, 15/10/2026")))
     assert calls == {"analysis": 0, "narrator": 0}
@@ -209,8 +210,7 @@ async def test_many_answers_in_one_submission_without_any_model_call(api, provid
     # Decided questions never come back; only the ones the answers opened are new.
     asked = {q["id"] for q in every(s)}
     assert not asked & {a["id"] for a in card(s)["risposte"]}
-    number = find(s, "Numero iscrizione")
-    assert number["tipo"] == "scelta_singola"
+    number = find(s, "Quale iscrizione devo indicare?", "scelta_singola")
     assert {o["etichetta"] for o in number["opzioni"]} == {"BA-654321", "01234560981"}
     assert all(o["fonte"]["nome"] == "societa.md" for o in number["opzioni"])
     s = await send(api, s, (number, number["opzioni"][0]["id"]))
@@ -244,12 +244,12 @@ async def test_unknown_repeated_and_stale_questions_are_refused(api, provider, m
     assert "non più aperta" in unknown["detail"]["risposte"][0]["errore"]
     twice = await send(api, s, *[(place, text("Bari, 15/10/2026"))] * 2, status=422)
     assert twice["detail"]["risposte"][0]["errore"] == "Risposta ripetuta"
-    name = await send(api, s, (find(s, "sottoscritto", "testo"), text("non so, forse Ada")),
+    name = await send(api, s, (find(s, "sottoscritto", "persona"), text("non so, forse Ada")),
                       status=422)
     assert name["detail"]["risposte"][0]["errore"] == "Scrivi soltanto nome e cognome"
     partial = await send(api, s, (place, text("Bari")), status=422)
     assert "incompleta" in partial["detail"]["risposte"][0]["errore"]
-    assert "Roma, 15/10/2026" in place["nota"]
+    assert "Roma, " in place["nota"]
     after = await send(api, s, (place, text("Bari, 15/10/2026")))
     await send(api, {**after, "version": s["version"]}, (place, text("Roma, 16/10/2026")),
                status=409)

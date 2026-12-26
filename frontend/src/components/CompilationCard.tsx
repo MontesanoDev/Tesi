@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { api } from '../api'
-import { byTopic, cardAnswer, EMPTY, initialDraft, type CardDraft } from '../compilationCards'
-import type { CardAnswer, CardAnswerError, CardField, CardGivenAnswer, CardQuestion, CardSource,
-  CompilationSession } from '../types'
+import { byTopic, cardAnswer, clauseParts, draftOfAnswer, EMPTY, initialDraft, OTHER,
+  type CardDraft } from '../compilationCards'
+import type { CardAnswer, CardAnswerError, CardField, CardGivenAnswer, CardOption, CardQuestion, CardSource,
+  CompilationCardsState, CompilationSession } from '../types'
 import './CompilationCard.css'
 
 const ORIGIN = { richiesta: 'dalla tua richiesta', scheda: '', chat: 'dalla chat' }
@@ -27,22 +28,76 @@ function Fields({ fields }: { fields: CardField[] }) {
   </ul>
 }
 
-// What a yes writes in the FORM, with the source of each value.
-function Unlocked({ question }: { question: CardQuestion }) {
-  const known = question.campi.filter((field) => field.valore !== null || field.alternative?.length)
-  if (question.tipo !== 'si_no' || !known.length) return null
-  if (known.length <= 3) return <Fields fields={known} />
+// What an answer writes in the FORM, with the source of each value.
+function Unlocked({ fields, when }: { fields: CardField[]; when: string }) {
+  const known = fields.filter((field) => field.valore !== null || field.alternative?.length)
+  if (!known.length) return null
+  if (known.length <= 3) return <div className="compilation-card__written">
+    <p className="compilation-card__note">{when} scrivo:</p>
+    <Fields fields={known} />
+  </div>
   return <details className="compilation-card__more">
-    <summary>Con un sì compilo {known.length} campi: vedi i valori</summary>
+    <summary>{when} compilo {known.length} campi: vedi i valori</summary>
     <Fields fields={known} />
   </details>
 }
 
-function QuestionField({ question, draft, error, disabled, onChange }: {
+function Clause({ id, question }: { id: string; question: CardQuestion }) {
+  return <blockquote id={id}>{clauseParts(question).map((part, index) => part.asked
+    ? <mark key={index} title="Lo spazio di cui parla la domanda">{part.text}</mark>
+    : <span key={index} className={part.blank ? 'is-blank' : undefined}>{part.text}</span>)}</blockquote>
+}
+
+// The data written for the chosen person: every value can be changed, every gap can be filled.
+function PersonBox({ question, person, draft, disabled, onChange }: {
+  question: CardQuestion
+  person: CardOption
+  draft: CardDraft
+  disabled: boolean
+  onChange: (draft: CardDraft) => void
+}) {
+  const found = question.campi.filter((field) => person.valori?.[field.id])
+  const missing = question.campi.filter((field) => !person.valori?.[field.id])
+  const input = (field: CardField) => {
+    const known = person.valori?.[field.id]
+    const value = draft.fields?.[field.id] ?? known?.valore ?? ''
+    return <label key={field.id} className="compilation-card__datum">
+      <span>{field.etichetta}</span>
+      <input className="compilation-card__input" value={value} maxLength={1500} disabled={disabled}
+        onChange={(event) => {
+          const { [field.id]: _previous, ...others } = draft.fields ?? {}
+          const typed = event.target.value
+          onChange({ ...draft, fields: typed === (known?.valore ?? '') ? others : { ...others, [field.id]: typed } })
+        }} />
+      {known ? value === known.valore ? <Source source={known.fonte} /> : <small>modificato da te</small>
+        : field.motivo === 'scartato' && !value
+          && <small>nelle fonti c’è un valore, ma non risulta di questa persona</small>}
+    </label>
+  }
+  const name = person.id === OTHER
+  return <div className="compilation-card__person" role="group" aria-label="Dati da scrivere nel modulo">
+    {name && <label className="compilation-card__datum">
+      <span>Nome e cognome</span>
+      <input className="compilation-card__input" value={draft.text} maxLength={200} disabled={disabled}
+        onChange={(event) => onChange({ ...draft, text: event.target.value })} />
+    </label>}
+    {found.length > 0 && <>
+      <p className="compilation-card__note">Scrivo questi dati. Puoi correggerli.</p>
+      {found.map(input)}
+    </>}
+    {missing.length > 0 && <>
+      <p className="compilation-card__note">Nessun dato certo per questa persona: scrivili tu, o restano vuoti.</p>
+      {missing.map(input)}
+    </>}
+  </div>
+}
+
+function QuestionField({ question, draft, error, disabled, repeated = false, onChange }: {
   question: CardQuestion
   draft: CardDraft
   error?: string
   disabled: boolean
+  repeated?: boolean
   onChange: (draft: CardDraft) => void
 }) {
   const id = `card-${question.id.replace(/[^\w-]/g, '-')}`
@@ -51,12 +106,16 @@ function QuestionField({ question, draft, error, disabled, onChange }: {
   const many = question.tipo === 'scelta_multipla'
   const clause = question.clausola.trim()
   // A clause that only repeats the label says nothing more; a declaration is always shown whole.
-  const showClause = clause && (question.dichiarazione || plain(clause) !== plain(question.etichetta))
+  const showClause = clause && !repeated && (question.dichiarazione || plain(clause) !== plain(question.etichetta))
+  const listed = question.tipo === 'persona' || question.opzioni.some((option) => option.livello)
+  const selected = question.opzioni.find((option) => !many && draft.options[0] === option.id)
   const describedBy = [showClause && `${id}-clause`, question.nota && `${id}-note`, error && `${id}-error`]
     .filter(Boolean).join(' ') || undefined
 
   function toggle(option: string) {
     const selected = draft.options.includes(option)
+    // What was typed for one person says nothing about another.
+    if (question.tipo === 'persona') return onChange({ options: selected ? [] : [option], text: '' })
     // Pressing the chosen option again takes it back: nothing is decided until the confirmation.
     if (!many || option === EMPTY) return onChange({ ...draft, options: selected ? [] : [option] })
     onChange({ ...draft, options: selected ? draft.options.filter((item) => item !== option)
@@ -67,34 +126,41 @@ function QuestionField({ question, draft, error, disabled, onChange }: {
     value: empty ? '' : draft.text, disabled: disabled || empty,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       onChange({ options: [], text: event.target.value }) }
-  const choice = (option: { id: string; etichetta: string; fonte?: CardSource | null; disponibile?: boolean }) => (
-    <label key={option.id} className={`compilation-card__option${option.id === EMPTY ? ' is-empty' : ''}`}>
+  const choice = (option: CardOption) => (
+    <label key={option.id} className={`compilation-card__option${option.id === EMPTY ? ' is-empty' : ''}${
+      option.livello ? ' is-under' : ''}`}>
       <input type={many || typed ? 'checkbox' : 'radio'} name={id} value={option.id}
         checked={draft.options.includes(option.id)} disabled={disabled || option.disponibile === false}
         onChange={() => toggle(option.id)}
         onClick={() => { if (!many && !typed && draft.options.includes(option.id)) toggle(option.id) }} />
-      <span>{option.etichetta}{option.fonte && <> <Source source={option.fonte} /></>}</span>
+      <span>{option.etichetta}{option.dettaglio && <small> {option.dettaglio}</small>}
+        {option.fonte && <> <Source source={option.fonte} /></>}</span>
     </label>)
 
   return <fieldset className="compilation-card__question" disabled={disabled} aria-describedby={describedBy}
     aria-invalid={Boolean(error) || undefined}>
     <legend>{question.etichetta}</legend>
     {showClause && (question.dichiarazione || clause.length <= LONG_CLAUSE
-      ? <blockquote id={`${id}-clause`}>{clause}</blockquote>
+      ? <Clause id={`${id}-clause`} question={question} />
       : <details className="compilation-card__more">
         <summary>Leggi questa parte del modulo</summary>
-        <blockquote id={`${id}-clause`}>{clause}</blockquote>
+        <Clause id={`${id}-clause`} question={question} />
       </details>)}
-    <Unlocked question={question} />
+    {question.tipo === 'si_no' && <Unlocked fields={question.campi} when="Con un sì" />}
     {question.nota && <p id={`${id}-note`} className="compilation-card__note">{question.nota}</p>}
-    <div className="compilation-card__answers">
+    <div className={`compilation-card__answers${listed ? ' is-list' : ''}`}>
       {question.tipo === 'testo' && <textarea className="compilation-card__input" rows={1} {...entry} />}
       {question.tipo === 'data' && <input className="compilation-card__input"
         type={/^\d{1,2}\//.test(draft.text) ? 'text' : 'date'} {...entry} />}
       {question.opzioni.map(choice)}
       {choice({ id: EMPTY, etichetta: 'Lascia vuoto' })}
     </div>
-    {typed && question.proposto && !empty && draft.text === question.proposto.valore
+    {question.tipo === 'persona' && selected && <PersonBox question={question} person={selected} draft={draft}
+      disabled={disabled} onChange={onChange} />}
+    {selected?.dati && <Unlocked fields={selected.dati} when="Con questa scelta" />}
+    {typed && question.proposto?.etichetta && !empty && draft.text === question.proposto.valore
+      && <p className="compilation-card__proposal">{question.proposto.etichetta}</p>}
+    {typed && question.proposto && !question.proposto.etichetta && !empty && draft.text === question.proposto.valore
       && <p className="compilation-card__note">Valore proposto da <Source source={question.proposto.fonte} />:
         controllalo prima di confermare.{question.proposto.fonte?.citazione && <> «{question.proposto.fonte.citazione}»</>}</p>}
     {error && <p id={`${id}-error`} className="compilation-card__error" role="alert">{error}</p>}
@@ -124,6 +190,22 @@ function Given({ answer, editing, disabled, onEdit, children }: {
   </li>
 }
 
+// Every slot of the FORM is in one voice only; a voice with nothing in it is not shown.
+function Progress({ counts }: { counts: CompilationCardsState['avanzamento'] }) {
+  const voices: [number, string, string, boolean?][] = [
+    [counts.compilati, 'compilato', 'compilati', true],
+    [counts.da_decidere, 'da decidere', 'da decidere', true],
+    [counts.a_mano, 'da riportare a mano', 'da riportare a mano'],
+    [counts.lasciati_vuoti, 'lasciato vuoto da te', 'lasciati vuoti da te'],
+    [counts.senza_dato, 'senza dato nelle fonti', 'senza dato nelle fonti'],
+    [counts.non_chiesti, 'non ancora chiesto', 'non ancora chiesti']]
+  return <>
+    <p role="status">{voices.filter(([count, , , always]) => always || count > 0).map(([count, one, many]) =>
+      <span key={many}><strong>{count}</strong> {count === 1 ? one : many}</span>)}</p>
+    <progress aria-label="Campi compilati" value={counts.compilati} max={Math.max(1, counts.totale)} />
+  </>
+}
+
 export function CompilationCard({ session, locked, onAnswer, onDraft }: {
   session: CompilationSession
   locked: boolean
@@ -147,16 +229,18 @@ export function CompilationCard({ session, locked, onAnswer, onDraft }: {
   }, [session.version])
   if (!card) return null
 
-  const { compilati, da_decidere: open, vuoti, totale } = card.avanzamento
   const reopened = card.risposte.filter((answer) => answer.domanda && editing.includes(answer.id))
-  const shown = [...card.domande, ...reopened.map((answer) => answer.domanda!)]
+  const shown = [...card.domande, ...card.facoltative, ...reopened.map((answer) => answer.domanda!)]
   const draftOf = (question: CardQuestion) => drafts[question.id] ?? initialDraft(question)
   const answers = shown.map((question) => cardAnswer(question, draftOf(question)))
     .filter((answer): answer is CardAnswer => answer !== null)
   const busy = locked || downloading
+  const optional = card.facoltative.reduce((sum, question) => sum + question.opzioni.length, 0)
+  const untouched = card.facoltative.filter((question) => !draftOf(question).options.length)
+  const emptied = card.facoltative.filter((question) => draftOf(question).options.includes(EMPTY))
 
-  const field = (question: CardQuestion) => <QuestionField key={question.id} question={question}
-    draft={draftOf(question)} error={errors[question.id]} disabled={busy}
+  const field = (question: CardQuestion, repeated = false) => <QuestionField key={question.id} question={question}
+    draft={draftOf(question)} error={errors[question.id]} disabled={busy} repeated={repeated}
     onChange={(draft) => {
       setDrafts((all) => ({ ...all, [question.id]: draft }))
       setErrors(({ [question.id]: _fixed, ...rest }) => rest)
@@ -164,9 +248,8 @@ export function CompilationCard({ session, locked, onAnswer, onDraft }: {
 
   function edit(answer: CardGivenAnswer) {
     setEditing((all) => all.includes(answer.id) ? all.filter((id) => id !== answer.id) : [...all, answer.id])
-    const typed = answer.domanda?.tipo === 'testo' && answer.risposta !== 'Lasciato vuoto'
-    setDrafts(({ [answer.id]: _discarded, ...rest }) => typed && !editing.includes(answer.id)
-      ? { ...rest, [answer.id]: { options: [], text: answer.risposta } } : rest)
+    const before = editing.includes(answer.id) ? null : draftOfAnswer(answer)
+    setDrafts(({ [answer.id]: _discarded, ...rest }) => before ? { ...rest, [answer.id]: before } : rest)
     setErrors(({ [answer.id]: _discarded, ...rest }) => rest)
   }
 
@@ -226,19 +309,29 @@ export function CompilationCard({ session, locked, onAnswer, onDraft }: {
     onKeyDown={keepTyping} onSubmit={(event) => { event.preventDefault(); void confirm() }}>
     <header>
       <h3 ref={heading} tabIndex={-1}>{card.domande.length ? 'Domande aperte' : 'Nessuna domanda aperta'}</h3>
-      <p role="status"><span><strong>{compilati}</strong> {compilati === 1 ? 'campo compilato' : 'campi compilati'}</span>
-        <span><strong>{open}</strong> da decidere</span>
-        <span><strong>{vuoti}</strong> {vuoti === 1 ? 'lasciato vuoto' : 'lasciati vuoti'}</span></p>
-      <progress aria-label="Campi compilati" value={compilati} max={Math.max(1, totale)} />
+      <Progress counts={card.avanzamento} />
     </header>
 
     {byTopic(card.domande).map(([topic, questions]) => <section key={topic} aria-labelledby={`card-topic-${topic}`}>
       <h4 className="section-label" id={`card-topic-${topic}`}>{card.argomenti[topic] ?? topic}</h4>
-      {questions.map(field)}
+      {questions.map((question) => field(question))}
     </section>)}
     {card.altre > 0 && <p className="compilation-card__note">
       {card.altre === 1 ? 'Dopo queste resta una domanda.' : `Dopo queste restano ${card.altre} domande.`}</p>}
 
+    {card.facoltative.length > 0 && <details className="compilation-card__more compilation-card__optional">
+      <summary>Voci facoltative del modulo, non ancora chieste ({optional})</summary>
+      <p className="compilation-card__note">Scegli quelle che ti interessano, oppure lasciale così. Ogni voce si spunta
+        da sola: scegliere un titolo non sceglie le voci sotto.</p>
+      {card.facoltative.map((question, index) => field(question,
+        index > 0 && card.facoltative[index - 1].clausola === question.clausola))}
+      <label className="compilation-card__option is-empty">
+        <input type="checkbox" disabled={busy || !untouched.length && !emptied.length} checked={!untouched.length && emptied.length > 0}
+          onChange={(event) => setDrafts((all) => ({ ...all, ...Object.fromEntries((event.target.checked ? untouched : emptied)
+            .map(({ id }) => [id, { options: event.target.checked ? [EMPTY] : [], text: '' }])) }))} />
+        <span>Lascia vuote tutte le altre voci</span>
+      </label>
+    </details>}
     {card.nuovi.length > 0 && <details className="compilation-card__more">
       <summary>Compilati dalle fonti con le ultime risposte ({card.nuovi.length})</summary>
       <Fields fields={card.nuovi} />

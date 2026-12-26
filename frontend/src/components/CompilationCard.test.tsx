@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
-import { cardsSession, cardsState, DECLARATION, QUESTIONS } from '../test/cards'
+import { cardsSession, cardsState, DECLARATION, OPTIONAL, question, QUESTIONS, YES_NO } from '../test/cards'
 import type { CardAnswer, CardAnswerError, CardGivenAnswer, CompilationSession } from '../types'
 import { CompilationCard } from './CompilationCard'
 
@@ -30,17 +30,107 @@ describe('CompilationCard', () => {
     show()
     expect(screen.getAllByRole('heading', { level: 4 }).map((title) => title.textContent)).toEqual([
       'Forma di partecipazione', 'Firmatario', 'Dichiarazioni', 'Incarichi e preferenze', 'Luogo e data'])
-    expect(screen.getByRole('status')).toHaveTextContent('3 campi compilati12 da decidere5 lasciati vuoti')
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '3 compilati6 da decidere1 lasciato vuoto da te2 senza dato nelle fonti8 non ancora chiesti')
     expect(screen.getByText('Dopo queste resta una domanda.')).toBeInTheDocument()
     expect(screen.getAllByLabelText('Lascia vuoto')).toHaveLength(QUESTIONS.length)
   })
 
-  it('precompila solo i valori con una fonte: scelte e dichiarazioni non sono mai preselezionate', () => {
-    show()
-    expect(screen.getByRole('textbox', { name: 'Il sottoscritto' })).toHaveValue('Ada Neri')
-    expect(group('Il sottoscritto')).toHaveTextContent('Valore proposto da visura.txt')
+  it('precompila solo testi e date: scelte, persone e dichiarazioni non sono mai preselezionate', () => {
+    show(cardsSession(cardsState({ facoltative: OPTIONAL, domande: [...QUESTIONS, question({ id: 'field:p7', etichetta: 'Con quale ruolo?',
+      proposto: { valore: 'socia', fonte: { nome: 'visura.txt', citazione: 'socia' } } })] })))
+    expect(screen.getByRole('textbox', { name: 'Con quale ruolo?' })).toHaveValue('socia')
+    expect(group('Con quale ruolo?')).toHaveTextContent('Valore proposto da visura.txt')
     for (const box of [...screen.getAllByRole('radio'), ...screen.getAllByRole('checkbox')]) expect(box).not.toBeChecked()
     expect(group('Questa parte del modulo vale nel vostro caso?')).toHaveTextContent('DenominazioneAurora S.r.l.visura.txt')
+  })
+
+  it('né Sì né No sono mai preselezionati, nemmeno se il backend proponesse un valore o riaprendo la risposta', () => {
+    const tempting = QUESTIONS.filter((item) => item.tipo === 'si_no').map((item) => ({ ...item,
+      proposto: { valore: 'si', fonte: null } }))
+    const given: CardGivenAnswer[] = ['Sì', 'No'].map((risposta, index) => ({ id: `authorization:g${index}`,
+      etichetta: 'Autorizzi questa dichiarazione?', clausola: `di essere in regola ${index}`, argomento: 'dichiarazioni', risposta,
+      origine: 'scheda', domanda: question({ id: `authorization:g${index}`, tipo: 'si_no', etichetta: `Riaperta ${index}`,
+        opzioni: YES_NO, dichiarazione: true }) }))
+    const { onAnswer } = show(cardsSession(cardsState({ domande: tempting, risposte: given })))
+    for (const button of screen.getAllByRole('button', { name: /^Modifica/, hidden: true })) fireEvent.click(button)
+    const answers = screen.getAllByRole('radio', { hidden: true })
+    expect(answers.map((radio) => (radio as HTMLInputElement).value)).toEqual(expect.arrayContaining(['si', 'no']))
+    expect(answers).toHaveLength(4 * 3)
+    for (const radio of answers) expect(radio).not.toBeChecked()
+    expect(confirm()).toBeDisabled()
+    fireEvent.click(confirm())
+    expect(onAnswer).not.toHaveBeenCalled()
+  })
+
+  it('mostra gli spazi vuoti ed evidenzia solo quello della domanda', () => {
+    show()
+    const clause = group('Chi firma la domanda?').querySelector('blockquote')!
+    expect(clause).toHaveTextContent('Il sottoscritto ____ nato a ____ il ____')
+    expect([...clause.querySelectorAll('mark')].map((mark) => mark.previousSibling?.textContent)).toEqual(['Il sottoscritto '])
+    expect(clause.querySelectorAll('.is-blank')).toHaveLength(2)
+  })
+
+  it('propone le persone con ruolo e fonte; dopo la scelta i dati si correggono in un solo riquadro', async () => {
+    const { onAnswer } = show(cardsSession(cardsState({ domande: [QUESTIONS[1]] })))
+    const signer = within(group('Chi firma la domanda?'))
+    expect(screen.queryByRole('group', { name: 'Dati da scrivere nel modulo' })).toBeNull()
+    expect(confirm()).toBeDisabled()
+    fireEvent.click(signer.getByRole('radio', { name: /Ada Neri.*amministratore unico.*visura\.txt/ }))
+    const box = within(screen.getByRole('group', { name: 'Dati da scrivere nel modulo' }))
+    expect(box.getByRole('textbox', { name: /Luogo di nascita/ })).toHaveValue('Bari')
+    expect(box.getByText(/Nessun dato certo per questa persona/)).toBeInTheDocument()
+    fireEvent.change(box.getByRole('textbox', { name: /Data di nascita/ }), { target: { value: '01/01/1980' } })
+    fireEvent.click(confirm())
+    await waitFor(() => expect(onAnswer).toHaveBeenLastCalledWith([
+      { id_domanda: 'field:p3', id_opzione: 'persona_ada_neri', campi: { p5: '01/01/1980' } }]))
+  })
+
+  it('un’altra persona non eredita i dati di quella scelta prima', async () => {
+    const { onAnswer } = show(cardsSession(cardsState({ domande: [QUESTIONS[1]] })))
+    fireEvent.click(screen.getByRole('radio', { name: /Ada Neri/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: /Luogo di nascita/ }), { target: { value: 'Lecce' } })
+    expect(screen.getByText('modificato da te')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Altra persona' }))
+    expect(screen.getByRole('textbox', { name: /Luogo di nascita/ })).toHaveValue('')
+    expect(screen.getByText(/non risulta di questa persona/)).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Nome e cognome' }), { target: { value: 'Lia Verdi' } })
+    fireEvent.click(confirm())
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith([{ id_domanda: 'field:p3', valore: 'Lia Verdi' }]))
+  })
+
+  it('dopo la scelta di un’opzione mostra i dati che scrive, senza un’altra domanda', () => {
+    const forms = question({ id: 'choice:g2', tipo: 'scelta_singola', etichetta: 'In quale forma partecipate?',
+      opzioni: [{ id: 'a', etichetta: 'Proprio' }, { id: 'b', etichetta: 'Della società', dati: [{ id: 'p8', etichetta: 'Denominazione',
+        valore: 'Aurora S.r.l.', fonte: { nome: 'visura.txt', citazione: '' } }] }] })
+    show(cardsSession(cardsState({ domande: [forms] })))
+    expect(screen.queryByText('Aurora S.r.l.')).toBeNull()
+    fireEvent.click(screen.getByLabelText('Della società'))
+    expect(group('In quale forma partecipate?')).toHaveTextContent('Con questa scelta scrivo:DenominazioneAurora S.r.l.visura.txt')
+  })
+
+  it('la data è una proposta con la sua etichetta finché non viene cambiata', () => {
+    show()
+    const date = within(group('Con quale data firmi?'))
+    expect(date.getByRole('textbox')).toHaveValue('15/10/2026')
+    expect(date.getByText('Proposta: oggi')).toBeInTheDocument()
+    fireEvent.change(date.getByRole('textbox'), { target: { value: '16/10/2026' } })
+    expect(date.queryByText('Proposta: oggi')).toBeNull()
+  })
+
+  it('offre le voci mai chieste come gruppo facoltativo, e le lascia vuote solo su richiesta', async () => {
+    const { onAnswer } = show(cardsSession(cardsState({ domande: [], altre: 0, facoltative: OPTIONAL })))
+    expect(screen.getByText('Voci facoltative del modulo, non ancora chieste (4)')).toBeInTheDocument()
+    expect(document.querySelectorAll('blockquote')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Conferma risposte' })).toBeDisabled()
+    const design = within(screen.getByRole('group', { name: 'Quali voci scegli per «Progettazione»?', hidden: true }))
+    fireEvent.click(design.getByLabelText('Strade'))
+    fireEvent.click(screen.getByLabelText('Lascia vuote tutte le altre voci'))
+    expect(design.getByLabelText('Strade')).toBeChecked()
+    expect(design.getByLabelText('Progettazione')).not.toBeChecked()
+    fireEvent.click(confirm())
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith([{ id_domanda: 'choice:facoltativo_0', id_opzioni: ['f0.b'] },
+      { id_domanda: 'choice:facoltativo_1', id_opzione: 'lascia_vuoto' }]))
   })
 
   it('non preseleziona una dichiarazione nemmeno se arriva con un valore, e mostra la clausola intera', () => {
@@ -54,7 +144,7 @@ describe('CompilationCard', () => {
 
   it('richiude una parte lunga del modulo, ma mai una dichiarazione, e non ripete l’etichetta', () => {
     const long = 'categoria di opere; '.repeat(40).trim()
-    show(cardsSession(cardsState({ domande: [{ ...QUESTIONS[4], clausola: 'data ______' },
+    show(cardsSession(cardsState({ domande: [{ ...QUESTIONS[4], etichetta: 'Data', clausola: 'data ____' },
       { ...QUESTIONS[3], clausola: long }, { ...QUESTIONS[2], clausola: long + ' fine' }] })))
     expect(group('Data').querySelector('blockquote')).toBeNull()
     expect(screen.getByText(long).closest('details')).not.toBeNull()
@@ -64,12 +154,13 @@ describe('CompilationCard', () => {
   it('invia insieme solo le risposte date, una per domanda', async () => {
     const { onAnswer } = show()
     fireEvent.click(within(group('Questa parte del modulo vale nel vostro caso?')).getByLabelText('Sì'))
+    fireEvent.click(screen.getByRole('radio', { name: /Eva Rosa/ }))
     fireEvent.click(within(group('Quali settori scegli?')).getByLabelText('Strutture'))
     fireEvent.click(within(group('Quali settori scegli?')).getByLabelText('Impianti'))
-    fireEvent.click(within(group('Data')).getByRole('checkbox', { name: 'Lascia vuoto' }))
+    fireEvent.click(within(group('Con quale data firmi?')).getByRole('checkbox', { name: 'Lascia vuoto' }))
     fireEvent.click(confirm())
     await waitFor(() => expect(onAnswer).toHaveBeenCalledWith([
-      { id_domanda: 'condition:c1', id_opzione: 'si' }, { id_domanda: 'field:p3', valore: 'Ada Neri' },
+      { id_domanda: 'condition:c1', id_opzione: 'si' }, { id_domanda: 'field:p3', id_opzione: 'persona_eva_rosa' },
       { id_domanda: 'choice:g1', id_opzioni: ['g1.a', 'g1.b'] }, { id_domanda: 'field:p9', id_opzione: 'lascia_vuoto' }]))
   })
 
@@ -90,37 +181,41 @@ describe('CompilationCard', () => {
 
   it('mostra l’errore accanto alla domanda e conserva quello che è stato scritto', async () => {
     show(undefined, { saved: false, refused: [{ id_domanda: 'field:p3', errore: 'Scrivi soltanto nome e cognome' }] })
-    fireEvent.change(screen.getByRole('textbox', { name: 'Il sottoscritto' }), { target: { value: 'forse Ada' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'Altra persona' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Nome e cognome' }), { target: { value: 'forse Ada' } })
     fireEvent.click(confirm())
-    expect(await within(group('Il sottoscritto')).findByRole('alert')).toHaveTextContent('Scrivi soltanto nome e cognome')
-    expect(screen.getByRole('textbox', { name: 'Il sottoscritto' })).toHaveValue('forse Ada')
+    expect(await within(group('Chi firma la domanda?')).findByRole('alert')).toHaveTextContent('Scrivi soltanto nome e cognome')
+    expect(screen.getByRole('textbox', { name: 'Nome e cognome' })).toHaveValue('forse Ada')
     expect(screen.getByText('Alcune risposte vanno corrette: non ho salvato nulla.')).toBeInTheDocument()
   })
 
   it('invio nel campo passa al controllo successivo, senza confermare', () => {
     const { onAnswer } = show()
-    const name = screen.getByRole('textbox', { name: 'Il sottoscritto' })
-    name.focus()
-    fireEvent.keyDown(name, { key: 'Enter' })
+    const date = within(group('Con quale data firmi?')).getByRole('textbox')
+    date.focus()
+    fireEvent.keyDown(date, { key: 'Enter' })
     expect(onAnswer).not.toHaveBeenCalled()
-    expect(within(group('Il sottoscritto')).getByRole('checkbox', { name: 'Lascia vuoto' })).toHaveFocus()
+    expect(within(group('Con quale data firmi?')).getByRole('checkbox', { name: 'Lascia vuoto' })).toHaveFocus()
   })
 
   it('riepiloga le risposte date e ne modifica una con lo stesso pulsante', async () => {
     const given: CardGivenAnswer[] = [
-      { id: 'field:p3', etichetta: 'Il sottoscritto', clausola: 'Il sottoscritto ______', argomento: 'firmatario',
-        risposta: 'Ada Neri', origine: 'richiesta', domanda: QUESTIONS[1] },
+      { id: 'field:p3', etichetta: 'Chi firma la domanda?', clausola: 'Il sottoscritto ____', argomento: 'firmatario',
+        risposta: 'Ada Neri', origine: 'richiesta', domanda: QUESTIONS[1],
+        scelta: { id_opzione: 'persona_ada_neri', campi: { p5: '01/01/1980' } } },
       { id: 'altro', etichetta: 'Dato libero', clausola: '', argomento: 'altri', risposta: 'x', origine: 'chat', domanda: null }]
     const { onAnswer } = show(cardsSession(cardsState({ domande: [], altre: 0, risposte: given })))
     expect(screen.queryByRole('button', { name: 'Conferma risposte' })).toBeNull()
     expect(screen.getByText('dalla tua richiesta')).toBeInTheDocument()
     expect(screen.getByText('Per cambiarla, scrivimelo in chat.')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Modifica: Il sottoscritto', hidden: true }))
-    const input = screen.getByRole('textbox', { name: 'Il sottoscritto', hidden: true })
-    expect(input).toHaveValue('Ada Neri')
-    fireEvent.change(input, { target: { value: 'Ugo Bianchi' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Modifica: Chi firma la domanda?', hidden: true }))
+    expect(screen.getByRole('radio', { name: /Ada Neri/, hidden: true })).toBeChecked()
+    const born = screen.getByRole('textbox', { name: /Data di nascita/, hidden: true })
+    expect(born).toHaveValue('01/01/1980')
+    fireEvent.change(born, { target: { value: '02/01/1980' } })
     fireEvent.click(confirm())
-    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith([{ id_domanda: 'field:p3', valore: 'Ugo Bianchi' }]))
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith([
+      { id_domanda: 'field:p3', id_opzione: 'persona_ada_neri', campi: { p5: '02/01/1980' } }]))
   })
 
   it('scarica sempre la bozza: ne prepara una nuova solo se qualcosa è cambiato', async () => {

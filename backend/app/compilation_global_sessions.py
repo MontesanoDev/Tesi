@@ -795,6 +795,9 @@ def _complete(project_id, session_id, version, raw, audit, metadata):
             raise HTTPException(409, "Le fonti sono cambiate durante l'analisi: "
                                 "riprova esplicitamente")
         state["global_compilation"].update(phase="REVIEW", audit=audit, **metadata)
+        from app import compilation_cards
+
+        compilation_cards.opened(db, row, state)  # v7: nothing without the session flag.
         state.update(status="WAITING_FOR_USER", lease_until=None, last_error=None)
         return sessions.save_state(db, row, state, "global_analysis_complete")
 
@@ -1164,8 +1167,8 @@ def refreshed_audit(db, row, state):
     from app.compilation_user_decisions import restore_fields as decided
     from app.compilation_user_extraction import restore_fields
 
-    return decided(data, place_date.restore_fields(data, restore_fields(data, reconcile_branches(
-        {**data, "audit": reused}, layout, row["project_id"], sources))))
+    return decided(data, place_date.restore_fields(data, restore_fields(data, cards.form_fields(
+        data, reconcile_branches({**data, "audit": reused}, layout, row["project_id"], sources)))))
 
 
 def _selected(row, state, request, db):

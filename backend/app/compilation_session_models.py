@@ -1,6 +1,6 @@
 """Contracts for the backend-only, single-original compilation workflow."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, PrivateAttr, model_validator
 
@@ -11,6 +11,7 @@ BATCH_SIZE = 12
 RESOLUTION_TIMEOUT = 180
 LEASE_SECONDS = 240
 MAX_ANSWERS = 40  # Of one card submission.
+MAX_SLOTS = 200  # Destinations of one card submission: a signer's box holds many.
 FieldStatus = Literal[
     "PENDING",
     "RESOLVED",
@@ -35,12 +36,14 @@ class RevisionRequest(StrictModel):
 
 class CardAnswer(StrictModel):
     """One answer of the card: an option (or several), or a value. `lascia_vuoto` is an option
-    of every question."""
+    of every question. `campi`, only with a person: the data the USER changed or typed."""
 
     id_domanda: str = Field(min_length=1, max_length=120)
     id_opzione: str | None = Field(default=None, min_length=1, max_length=120)
     id_opzioni: list[str] | None = Field(default=None, min_length=1, max_length=32)
     valore: str | None = Field(default=None, min_length=1, max_length=1500)
+    campi: dict[str, Annotated[str, Field(max_length=1500)]] | None = Field(
+        default=None, max_length=60)
 
     @model_validator(mode="after")
     def one_answer(self):

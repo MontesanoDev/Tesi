@@ -700,6 +700,9 @@ def question_pool(data, *, selective=False, all_targets=False):
                     if cid in set(dialogue.get("held_candidate_ids", []))
                     and (r.get("resolution") or {}).get("kind") == "selection"
                     } if data.get("hold_resolution_revision") == 1 else set()
+    from app.compilation_card_options import asked_by_choice
+    from app.compilation_cards import enabled as cards_enabled
+
     for key, group in audit.get("choice_groups", {}).items():
         # The FORM capacity region (unknown cardinality) is asked only under the
         # accepted conditions that make one of its options applicable.
@@ -717,13 +720,14 @@ def question_pool(data, *, selective=False, all_targets=False):
             set(group["conditions"]) | {
                 c for f in audit.get("fields", []) if f.get("choice_group_id") == key
                 for c in f.get("conditions", [])})
+        conditions -= asked_by_choice(data, key)  # v7: «this option» is what the choice says.
         if any(audit.get("conditions", {}).get(c, {}).get("result", "unknown") != "true"
                and answers.get("condition:" + c, {}).get("applies") is not True
                for c in conditions):
             continue
         # A documented selection is not asked again, unless the narrator held its options:
         # then the explicit choice is the only way to settle the hold (E2E compilazione).
-        if "choice:" + key not in held_choices and any(
+        if "choice:" + key not in held_choices and not cards_enabled(data) and any(
                 f.get("choice_group_id") == key and
                 f.get("proposed_value", f.get("value")) is True and (
                     f["validation"] == "GROUNDED_PROPOSAL" or
@@ -2435,6 +2439,9 @@ async def refresh_dialogue(project_id, session_id, version):
             db.execute("BEGIN IMMEDIATE")
             row, state = _row_state(db, project_id, session_id, claimed_version, allow_busy=True)
             state["global_compilation"]["dialogue"] = dialogue
+            from app import compilation_cards
+
+            compilation_cards.opened(db, row, state)  # v7: nothing without the session flag.
             state.update(status="WAITING_FOR_USER", lease_until=None)
             return sessions.save_state(db, row, state, "global_dialogue_complete")
 
@@ -2521,6 +2528,9 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
         from app import compilation_place_date as place_date
 
         fields.update(place_date.target_fields(data))
+        from app import compilation_card_signer
+
+        fields.update(compilation_card_signer.target_fields(data))  # v7: the box of the signer.
         name_ids = {g["name_id"] for g in extraction.groups(data)}
         if extraction.enabled(data):
             dialogue["latest_extraction_issues"] = []

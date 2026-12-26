@@ -85,7 +85,10 @@ def target_fields(data):
         return {}
     fields = {f["candidate_id"]: f for f in (data.get("audit") or {}).get("fields", [])}
     result = {}
-    for cid, (kind, paragraph) in destinations(data.get("catalog") or {}).items():
+    from app.compilation_cards import form_fact
+
+    places = form_fact(data, "place_date", lambda d: destinations(d.get("catalog") or {}))
+    for cid, (kind, paragraph) in places.items():
         field = fields.get(cid)
         if (not field or field.get("validation_errors")
                 or field.get("validation") == "GROUNDED_PROPOSAL"

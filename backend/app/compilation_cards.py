@@ -3,7 +3,9 @@
 Behind the session flag `dialogo_a_schede`. A session created without it never reaches this
 module. The questions are the ones of `question_pool`: this module only describes them (type,
 options, FORM clause, values the answer writes), validates structured answers and hands them to
-the same receipts as a chat reply (`apply_replies`). The USER answered the very question shown,
+the same receipts as a chat reply (`apply_replies`). How they are worded is in
+`compilation_card_text`, the alternatives and the optional boxes in `compilation_card_options`,
+whoever signs in `compilation_card_signer`. The USER answered the very question shown,
 with its clause and its destinations, so no router or reply guard is needed; every write, scope,
 condition and export gate stays the ordinary one. Free text keeps its router and guard.
 """
@@ -20,8 +22,12 @@ from datetime import date
 from fastapi import HTTPException
 from pydantic import Field
 
+from app import compilation_card_options as options_of
+from app import compilation_card_signer as signer
+from app import compilation_card_text as wording
+from app.compilation_card_text import BLANK
 from app.compilation_chat import ClarificationReply
-from app.compilation_session_models import MAX_ANSWERS
+from app.compilation_session_models import MAX_SLOTS
 
 FLAG = "dialogo_a_schede"
 ENVIRONMENT = "MAPI_DIALOGO_A_SCHEDE"
@@ -34,7 +40,6 @@ TOPICS = {"firmatario": "Firmatario", "societa": "Società",
           "incarichi": "Incarichi e preferenze", "luogo_data": "Luogo e data",
           "altri": "Altri dati"}
 _DATE_LABEL = re.compile(r"\bdata\b", re.I)
-_BLANK = re.compile(r"\[\[[^\]]*\]\]|_{3,}|\.{4,}|…{2,}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -74,7 +79,7 @@ def form_fact(data, name, read):
 class CardReply(ClarificationReply):
     """The ordinary backend reply, without the four-slot limit of a routed message."""
 
-    slot: int = Field(ge=1, le=MAX_ANSWERS)
+    slot: int = Field(ge=1, le=MAX_SLOTS)
 
 
 # --------------------------------------------------------------------------- open questions
@@ -187,8 +192,11 @@ def open_questions(data):
     pool = question_pool(data)
     useful = {q["key"] for q in useful_questions(data, pool)}
     authorizations = [q for q in pool if q.get("authorization")]
+    keys, lines = {q["key"] for q in pool}, options_of.lines_of_options(data)
     asked = [current_identity_scope(data, q) for q in pool
              if (q["key"] in useful or user_topic(data, q)) and not _closed(data, q)
+             and not options_of.is_optional(data, q)
+             and not options_of.covered(data, q, keys, lines)
              and not _inside_authorization(data, q, authorizations)]
     members = person_groups(data)
     asked = [{**q, "unlocks": _unlocks(data, q, members)} for q in _split_boxes(data, asked)]
@@ -210,8 +218,7 @@ def _order(questions):
 
 # --------------------------------------------------------------------------- public description
 
-def _clean(text):
-    return " ".join(_BLANK.sub(" ______ ", str(text or "")).split())
+_clean = wording.printed
 
 
 def _value(field):
@@ -242,24 +249,45 @@ def _destination(data, known, cid):
                                              field.get("alternatives") or []]}
 
 
+def _marked(paragraph):
+    """The FORM text of a paragraph with its slots marked."""
+    return paragraph.get("text_with_fields") or paragraph.get("text_with_choices") or paragraph.get(
+        "text", "")
+
+
 def _clause(data, q):
-    """The FORM text the question is about, whole: never a fragment, never cut."""
+    """(text, blanks in question): the FORM text the question is about, whole, never a fragment.
+
+    Every empty slot is a `____`, also where the FORM prints only spaces between two labels."""
     if q.get("authorization"):
-        return _clean(q["question"].split("\n", 1)[1])
-    paragraphs = _paragraphs(data)
-    if q["kind"] == "decision":
-        return "\n".join(_clean(p["quote"]) for p in q["form_evidence"] if p["quote"].strip())
+        return wording.lines(q["question"].split("\n", 1)[1]), []
+    paragraphs, candidates = _paragraphs(data), data["catalog"].get("candidates") or {}
     if q.get("hold_verification"):
-        return "" if q["condition"] == _hold_clause() else _clean(q["condition"])
-    item = (data.get("audit") or {}).get("conditions", {}).get(q.get("condition_id"), {})
-    evidence = item.get("form_evidence") or {}
-    if q["kind"] == "value":
-        evidence = _fields(data).get(q["field_ids"][0], {}).get("form_evidence") or {}
+        return ("" if q["condition"] == _hold_clause() else _clean(q["condition"])), []
     if q["kind"] == "choice":
-        evidence = (data["audit"]["choice_groups"].get(q["choice_group_id"], {}).get(
-            "form_evidence") or {})
-    whole = paragraphs.get(evidence.get("paragraph_id"), {}).get("text")
-    return _clean(whole or evidence.get("quote") or q.get("condition") or q.get("context"))
+        if options_of.is_optional(data, q):
+            return options_of.heading_of(data, q["field_ids"][0]), []
+        group = data["audit"]["choice_groups"].get(q["choice_group_id"], {})
+        return _clean((group.get("form_evidence") or {}).get("quote") or q.get("context")), []
+    item = (data.get("audit") or {}).get("conditions", {}).get(q.get("condition_id"), {})
+    proofs = q["form_evidence"] if q["kind"] == "decision" else [
+        _fields(data).get(q["field_ids"][0], {}).get("form_evidence") if q["kind"] == "value"
+        else item.get("form_evidence")]
+    parts = []
+    for proof in proofs:
+        paragraph = paragraphs.get((proof or {}).get("paragraph_id"))
+        parts.append(_marked(paragraph) if paragraph and paragraph.get("text", "").strip()
+                     else (proof or {}).get("quote") or "")
+    marked = "\n".join(part for part in parts if part.strip()) or q.get("condition") or q.get(
+        "context") or ""
+    text, about = wording.clause(marked, candidates, q["field_ids"])
+    if q["kind"] == "value" and not about:  # Its slot is a cell, or the line under its label.
+        text, about = wording.after(text, about)
+    if q.get("decision_type") == "designation":
+        for cid in q["field_ids"]:
+            if f"[[{cid}]]" not in marked:
+                text, about = wording.after(text, about, own_line=True)
+    return text, about
 
 
 def _hold_clause():
@@ -274,7 +302,7 @@ def _topic(data, q, known, signers):
 
     if user_topic(data, q) == ("place_date",):
         return "luogo_data"
-    if q.get("authorization") or q.get("decision_type") == "attestation":
+    if _declaration(q):
         return "dichiarazioni"
     if q["kind"] == "decision":
         return "incarichi"
@@ -294,22 +322,24 @@ def _topic(data, q, known, signers):
     return "altri"
 
 
-def _yes_no(q, clause, destinations):
+def _declaration(q):
+    """The USER would state, accept or undertake something: always the whole clause, one yes."""
     if q.get("authorization"):
-        return "Autorizzi questa dichiarazione del modulo?"
-    if q.get("about"):
-        return f"Confermi la dichiarazione su «{_lower(q['about'])}»?"
-    if q["kind"] == "decision":
-        return "Confermi queste dichiarazioni del modulo?"
+        return (q["authorization"].get("kind") != "option_clause"
+                or options_of.declares(q["authorization"].get("marked_clause")))
+    return q.get("decision_type") == "attestation"
+
+
+def _yes_no(q, clause):
+    if _declaration(q):
+        return wording.DECLARATION
+    if q.get("authorization"):
+        return "Questa voce del modulo vale per voi?"
     if q.get("hold_verification"):
         return "Uso questi dati trovati nelle fonti?"
-    if "______" in clause:
+    if BLANK in clause:
         return "Compilo questa parte del modulo?"
     return "Questa parte del modulo vale nel vostro caso?"
-
-
-def _lower(text):
-    return text[:1].lower() + text[1:]
 
 
 def _kind(data, q, known):
@@ -323,6 +353,8 @@ def _kind(data, q, known):
         return "testo"
     if q.get("documented_alternatives"):
         return "scelta_singola"
+    if signer.group_of(data, q):
+        return "persona"
     field = known.get(q["field_ids"][0], {})
     place = field.get("place_date")
     dated = place == "date" or not place and _DATE_LABEL.search(q["label"]) and not re.search(
@@ -330,14 +362,33 @@ def _kind(data, q, known):
     return "data" if dated else "testo"
 
 
-def _options(data, q, kind):
+def _written_by(data, q):
+    """{option: the documented data the FORM prints beside it}: what choosing it also writes."""
+    known, group = _fields(data), data["audit"]["choice_groups"][q["choice_group_id"]]
+    places = {pid: cid for cid, own in options_of.regions(data, group).items() for pid in own}
+    result = {}
+    for cid, candidate in data["catalog"]["candidates"].items():
+        option = places.get(candidate.get("context_id"))
+        if option and candidate["type"] == "text" and (
+                shown := _destination(data, known, cid))["valore"]:
+            result.setdefault(option, []).append(shown)
+    return result
+
+
+def _options(data, q, kind, people=None):
     if kind == "si_no":
         return [{"id": "si", "etichetta": "Sì"}, {"id": "no", "etichetta": "No"}]
+    if kind == "persona":
+        return [*(people or {}).get(q["field_ids"][0], []),
+                {"id": signer.OTHER, "etichetta": "Altra persona"}]
     if q["kind"] == "choice":
         group = data["audit"]["choice_groups"][q["choice_group_id"]]
         applicable = group.get("applicable") if group.get(
             "origin") == "FORM_capacity_choice" else None
-        return [{"id": cid, "etichetta": _clean(option["label"]),
+        under, written = options_of.under_first(group), _written_by(data, q)
+        return [{"id": cid, "etichetta": _clean(option["label"]).rstrip(" ;:"),
+                 **({"livello": 1} if cid in under else {}),
+                 **({"dati": written[cid]} if written.get(cid) else {}),
                  **({"disponibile": False} if applicable is not None and cid not in applicable
                     else {})} for cid, option in group["options"].items()]
     if q.get("documented_alternatives"):
@@ -348,26 +399,49 @@ def _options(data, q, kind):
     return []
 
 
-def _label(q, kind, clause, destinations):
+def _label(data, q, kind, clause, known, topic, signers):
+    """What is needed, in plain Italian. The label of the FORM is in the clause below it."""
     if kind == "si_no":
-        return _yes_no(q, clause, destinations)
+        return _yes_no(q, clause)
+    if kind == "persona":
+        return wording.SIGNER
     if q["kind"] == "decision":
         if q["decision_type"] == "designation":
-            return f"Chi indichi come {_lower(q['label'])}?"
+            return wording.designation_question(q["label"])
         return "Quali categorie, servizi e fasce scegli?"
     if q["kind"] == "choice":
-        return f"Quale voce scegli per «{_clean(q['label'])}»?"
-    name = (destinations[0]["etichetta"] if destinations else "") or _clean(q["label"])
-    return f"Quale valore uso per «{name}»?" if q.get("documented_alternatives") else name
+        if options_of.is_optional(data, q):
+            group = data["audit"]["choice_groups"][q["choice_group_id"]]
+            title = _clean(group["label"]).rstrip(" ;:.")
+            return ("Quali di queste voci scegli?" if title == clause.rstrip(" ;:.") else
+                    f"Quali voci scegli per «{_short(title)}»?")
+        return ("In quale forma partecipate?" if topic == "partecipazione"
+                else "Quale di queste voci vale per voi?")
+    field, cid = known.get(q["field_ids"][0], {}), q["field_ids"][0]
+    before = (data["catalog"]["candidates"].get(cid, {}).get("slot_context") or {}).get("before")
+    owner = " di chi firma" if cid in signers else " della società" if topic == "societa" else ""
+    label = next((x for x in (field.get("label"), before, q["label"]) if x and
+                  wording.value_question(x) != wording.GENERIC), q["label"])
+    return wording.value_question(label, owner=owner, place=field.get("place_date"),
+                                  dated=kind == "data")
 
 
-def _note(data, q, kind, indicated, known):
+def _note(data, q, kind, indicated, known, people=None):
     """What the answer does, or what the USER already said: one plain sentence."""
     if (said := indicated.get(q["key"])) and (
             q["kind"] != "decision" or q.get("decision_type") == "attestation"):
         return f"Nella richiesta hai scritto: «{_clean(said['quote'])[:200]}»."
     if q.get("decision_type") == "preferences":
         return "Le preferenze finiscono nel report: nel modulo vanno riportate a mano."
+    if kind == "persona":
+        return ("" if (people or {}).get(q["field_ids"][0]) else
+                "Nelle fonti non c'è nessuno con un ruolo valido oggi: scrivi tu il nome.")
+    if q["kind"] == "choice" and (documented := [
+            _clean(o["label"]) for cid, o in data["audit"]["choice_groups"][
+                q["choice_group_id"]]["options"].items() if _proposed(known.get(cid, {}))]):
+        return f"Nelle fonti risulta: «{'; '.join(documented)}»."
+    if q.get("documented_alternatives"):
+        return "Nelle fonti ho trovato valori diversi: scegli quale usare."
     if q.get("decision_type") == "designation":
         return "Più nomi si separano con una virgola. Non li ricavo dai ruoli aziendali."
     if check := q.get("subject_uncertain"):
@@ -376,21 +450,37 @@ def _note(data, q, kind, indicated, known):
             f" ({owners})." if owners else ".")
     if q["kind"] == "value" and known.get(q["field_ids"][0], {}).get(
             "place_date") == "place_date":
-        return "Servono luogo e data, per esempio: Roma, 15/10/2026."
+        return f"Servono luogo e data, per esempio: Roma, {_today()}."
+    if q["kind"] == "value" and known.get(q["field_ids"][0], {}).get("place_date") == "date":
+        return "La scrivo nel modulo solo dopo la tua conferma."
     if (q.get("hold_verification") or {}).get("contrary"):
         return f"Un'altra fonte riporta «{_clean(q['hold_verification']['contrary'])[:200]}»."
     return ""
 
 
-def describe(data, q, *, known=None, indicated=None, signers=None):
+def _today():
+    return date.today().strftime("%d/%m/%Y")
+
+
+def _proposed(field):
+    from app.compilation_global_dialogue import documented_proposal
+
+    return documented_proposal(field) and field.get("proposed_value", field.get("value")) is True
+
+
+def describe(data, q, *, known=None, indicated=None, signers=None, people=None):
     """One question as public data: no session-internal names, no provider text."""
     known = _fields(data) if known is None else known
+    signers = _signers(data) if signers is None else signers
     kind = _kind(data, q, known)
-    clause = _clause(data, q)
-    destinations = [] if q.get("decision_type") == "preferences" else [
+    clause, about = _clause(data, q)
+    destinations = [] if q.get("decision_type") == "preferences" else signer.box(
+        data, signer.group_of(data, q)) if kind == "persona" else [
         _destination(data, known, cid) for cid in q["field_ids"]]
-    declaration = bool(q.get("authorization") or q.get("decision_type") == "attestation")
+    declaration, topic = _declaration(q), _topic(data, q, known, signers)
     proposed = None
+    if kind == "data" and known.get(q["field_ids"][0], {}).get("place_date") == "date":
+        proposed = {"valore": _today(), "fonte": None, "etichetta": "Proposta: oggi"}
     if q["kind"] == "decision" and not declaration and (said := (indicated or {}).get(q["key"])):
         proposed = {"valore": _clean(said["quote"])[:1500],
                     "fonte": {"nome": "La tua richiesta", "citazione": ""}}
@@ -399,13 +489,13 @@ def describe(data, q, *, known=None, indicated=None, signers=None):
             known.get(q["field_ids"][0], {}).get("source_evidence")) or (
             {"nome": "", "citazione": _clean(check.get("quote"))[:300]}
             if check.get("quote") else None)}
-    return {"id": q["key"], "tipo": kind,
-            "argomento": _topic(data, q, known, signers if signers is not None else set()),
-            "etichetta": _label(q, kind, clause, destinations), "clausola": clause,
-            "opzioni": _options(data, q, kind), "campi": destinations,
+    return {"id": q["key"], "tipo": kind, "argomento": topic,
+            "etichetta": _label(data, q, kind, clause, known, topic, signers),
+            "clausola": clause, "spazi": about,
+            "opzioni": _options(data, q, kind, people), "campi": destinations,
             "proposto": proposed if proposed and proposed["valore"] else None,
             "dichiarazione": declaration,
-            "nota": _note(data, q, kind, indicated or {}, known),
+            "nota": _note(data, q, kind, indicated or {}, known, people),
             "sblocca": q.get("unlocks", len(q["field_ids"]))}
 
 
@@ -416,20 +506,23 @@ def _signers(data):
     return {cid for name in signer_names(data) for cid in {name, *groups.get(name, ())}}
 
 
-def describe_all(data, questions):
+def describe_all(data, questions, people=None):
     from app.compilation_global_dialogue import indicated_decisions
 
     known, signers = _fields(data), _signers(data)
     indicated = indicated_decisions(data, questions)
-    shown = [describe(data, q, known=known, indicated=indicated, signers=signers)
+    shown = [describe(data, q, known=known, indicated=indicated, signers=signers, people=people)
              for q in questions]
-    same = Counter(d["etichetta"] for d in shown if d["tipo"] != "si_no")
+
+    def asks(d):
+        return d["etichetta"], d["clausola"], tuple(d["spazi"])
+
+    same = Counter(asks(d) for d in shown if d["tipo"] != "si_no")
     seen = Counter()
     for d in shown:  # Two rows of a table asking the same thing are told apart.
-        if same[d["etichetta"]] > 1 and d["tipo"] != "si_no":
-            name = d["etichetta"]
-            seen[name] += 1
-            d["etichetta"] = f"{name} ({seen[name]} di {same[name]})"
+        if same[key := asks(d)] > 1 and d["tipo"] != "si_no":
+            seen[key] += 1
+            d["etichetta"] = f"{d['etichetta']} ({seen[key]} di {same[key]})"
     return shown
 
 
@@ -441,7 +534,8 @@ def _given(data):
     return {k: a for k, a in dialogue.get("answers", {}).items()
             if a.get("provenance") == "USER" and not a.get("implied_by")
             and not a.get("condition_group") and not a.get("same_clause_as")
-            and a.get("origin") != "decision" and a.get("action") != "REOPEN"}
+            and not a.get(signer.WITH) and a.get("origin") != "decision"
+            and a.get("action") != "REOPEN"}
 
 
 def _condition_question(data, key, receipt):
@@ -466,17 +560,31 @@ def _answer_text(data, key, a):
     if key.startswith("choice:"):
         group = data["audit"].get("choice_groups", {}).get(key.removeprefix("choice:"), {})
         labels = [o["label"] for o in (group.get("options") or {}).values()]
-        chosen = [_clean(labels[i - 1]) for i in a.get("selected_options") or []
+        chosen = [_short(labels[i - 1]).rstrip(" ;:.") for i in a.get("selected_options") or []
                   if 1 <= i <= len(labels)]
         return "; ".join(chosen) or "Nessuna voce"
     return _clean(a.get("value"))
 
 
-def answered(data):
+def _choice_made(question, a):
+    """What the USER chose and typed, to change one thing without answering again from scratch."""
+    if (question or {}).get("tipo") != "persona" or a.get("action") != "VALUE":
+        return None
+    if a.get("origin") == "scheda":
+        return a.get("risposta")
+    person = next((o["id"] for o in question["opzioni"] if o["etichetta"] == a.get("value")), None)
+    return {"id_opzione": person} if person else {"valore": a.get("value")}
+
+
+def answered(data, people=None):
     """The summary of the decisions taken, each with the question to change it."""
     from app.compilation_conversation import targets
 
-    given = _given(data)
+    given, lines = _given(data), options_of.lines_of_options(data)
+    # The choice of an option says it all: its lines, answered one by one, are not listed again.
+    said = {k for gid in {gid for gid, _ in lines.values()} if "choice:" + gid in given
+            for k in options_of.said_line_by_line(data, gid)}
+    given = {k: a for k, a in given.items() if k not in said}
     if not given:
         return []
     missing = [k for k, a in given.items() if not a.get("domanda")]
@@ -485,48 +593,91 @@ def answered(data):
                  **{q["key"]: q for q in targets(data)}} if missing else {}
     result = []
     for key, a in given.items():
-        question = a.get("domanda") or (describe(data, available[key], known=known,
-                                                 signers=signers) if key in available else None)
+        question = a.get("domanda") or (describe(
+            data, available[key], known=known, signers=signers, people=people)
+            if key in available else None)
         origin = {"initial_request": "richiesta", "scheda": "scheda"}.get(a.get("origin"), "chat")
         label = (question or {}).get("etichetta") or _clean(a.get("label"))
         clause = (question or {}).get("clausola") or _clean(a.get("form_clause"))
         result.append({"id": key, "etichetta": label, "clausola": clause,
                        "argomento": (question or {}).get("argomento", "altri"),
                        "risposta": _answer_text(data, key, a), "origine": origin,
-                       "domanda": question})
+                       "domanda": question, "scelta": _choice_made(question, a)})
     return result
 
 
 # --------------------------------------------------------------------------- session view
 
 def progress(data, questions):
+    """Where every slot of the FORM stands, each in one voice only.
+
+    The alternatives of one group, with what the FORM prints under each, are one slot: the option
+    chosen. So is a table of preferences, which only the report records. What nobody asked is
+    never said to be left empty."""
     from app.compilation_global_dialogue import export_selection
     from app.compilation_global_sessions import review_fields
 
+    dialogue, audit = data.get("dialogue") or {}, data["audit"]
     ready = {**data, "fields": review_fields(data), "dialogue": {
-        **(data.get("dialogue") or {}), "phase": "READY", "error": None}}
+        **dialogue, "phase": "READY", "error": None}}
     ids, _, user_ids = export_selection({"global_compilation": ready})
-    users = (data.get("dialogue") or {}).get("user_values", {})
+    users, answers = dialogue.get("user_values", {}), dialogue.get("answers", {})
     written = set(ids) | {c for c in user_ids if users.get(c, {}).get("value") is not False}
-    pending = {c for q in questions if q.get("decision_type") != "preferences"
-               for c in q["field_ids"]} - written
-    fields = {f["candidate_id"]: f for f in data["audit"]["fields"]}
+    fields = {f["candidate_id"]: f for f in audit["fields"]}
     total = {c for c in data["writable_ids"] if fields.get(c, {}).get("kind") not in {
         "signature", "decorative"}} | written
-    return {"compilati": len(written), "da_decidere": len(pending & total),
-            "vuoti": len(total - written - pending), "totale": len(total)}
+    pending = {c for q in questions for c in q["field_ids"]}
+    for q in questions:
+        if group := signer.group_of(data, q):
+            pending |= set(signer.block(data, group))
+    declined = {k for k, a in answers.items()
+                if a.get("action") in {"SKIP", "UNKNOWN", "REFUSE", "CONDITION_FALSE"}}
+    empty = {c for c in dialogue.get("excluded_fields", {})} | {
+        c for c, v in users.items() if v.get("value") is False} | {
+        c for c, f in fields.items()
+        if any("condition:" + k in declined for k in f.get("conditions", []))} | {
+        c for k in declined if k.startswith("authorization:")
+        for c in answers[k].get("affected_fields", [])}
+    by_hand = set()
+    candidates = data["catalog"]["candidates"]
+    for gid, group in options_of.alternatives(data).items():
+        lines = options_of.regions(data, group)
+        chosen, options = options_of.chosen_option(data, gid), set(group["options"])
+        inside = {c for c, item in candidates.items() for cid, own in lines.items()
+                  if item.get("context_id") in own and cid != chosen}
+        total -= ((options | inside) - {chosen or min(options)}) - written
+    for q in [*questions, *({**a, "field_ids": a.get("affected_fields") or [], "given": True}
+                            for a in answers.values() if a.get("decision_type") == "preferences")]:
+        if q.get("decision_type") == "preferences" and q["field_ids"]:
+            total -= set(q["field_ids"][1:])
+            if q.get("given") and q.get("action") == "VALUE":
+                by_hand.add(q["field_ids"][0])
+    unasked = {c for c in total if _is_box(data, c) or any(
+        audit["conditions"].get(k, {}).get("result", "unknown") == "unknown"
+        and answers.get("condition:" + k, {}).get("applies") is not True
+        for k in fields.get(c, {}).get("conditions", []))}
+    counts, seen = {}, set()
+    for name, members in (("compilati", written), ("da_decidere", pending), ("a_mano", by_hand),
+                          ("lasciati_vuoti", empty), ("non_chiesti", unasked),
+                          ("senza_dato", total)):
+        counts[name] = len((members & total) - seen)
+        seen |= members & total
+    return {**counts, "totale": len(total)}
 
 
-def refresh_view(data):
+def refresh_view(data, people=None):
     """Everything the card shows, stored with the state that produced it."""
     questions = open_questions(data)
-    shown = describe_all(data, questions)
+    shown = describe_all(data, questions, people)
     dialogue, known = data.setdefault("dialogue", {}), _fields(data)
     dialogue["schede"] = {
         "domande": shown[:PER_TURN], "altre": max(0, len(shown) - PER_TURN),
-        "argomenti": TOPICS, "risposte": answered(data), "avanzamento": progress(data, questions),
+        "facoltative": describe_all(data, options_of.optional_questions(data)),
+        "argomenti": TOPICS, "risposte": answered(data, people),
+        "avanzamento": progress(data, questions),
         "nuovi": [d for cid in dialogue.get("reviewed_by_answer", [])
-                  if (d := _destination(data, known, cid))["valore"]]}
+                  if cid not in dialogue.get("excluded_fields", {}) and (
+                      d := _destination(data, known, cid))["valore"]]}
     return questions
 
 
@@ -609,7 +760,7 @@ def chat_question(data, questions):
             known = (_alternatives_question if entry.get("documented_alternatives")
                      else _subject_question if entry.get("subject_uncertain") else lambda _: None)
             built = known({**entry, "slot": len(slots) + 1})
-            asked = entry.get("question") or (
+            asked = _numbered(entry) if entry["kind"] == "choice" else entry.get("question") or (
                 built.question if built else f"Cosa scrivo in «{_clean(entry['label'])}»?")
         slots.append({**entry, "slot": len(slots) + 1, "question": asked, **shown})
         if len(slots) == 4:
@@ -617,12 +768,20 @@ def chat_question(data, questions):
     return slots
 
 
+def _numbered(entry):
+    """The options with the number a free message may answer."""
+    return "\n".join([f"Quale opzione di «{_clean(entry['label'])}» scegli? Indica il numero: "
+                      "nessuna casella viene spuntata senza la tua scelta.",
+                      *(f"   {n}) {_clean(option)[:110]}"
+                        for n, option in enumerate(entry["alternatives"], 1))])
+
+
 @one_form()
-def present(data, result=None, *, first=False):
+def present(data, result=None, *, first=False, people=None):
     """The dialogue after a review or an answer: message, card and the slots of the chat."""
     dialogue = {**(data.get("dialogue") or {}), **(result or {})}
     data = {**data, "phase": "REVIEW", "dialogue": dialogue}
-    questions = refresh_view(data)
+    questions = refresh_view(data, people)
     message = text(data, questions, first=first)
     slots = chat_question(data, questions)
     dialogue.update(phase="READY", error=None, message=message, empty_export_offered=True,
@@ -772,6 +931,7 @@ def rederive(db, row, state):
         data["audit"] = decided(data, place_date.restore_fields(
             data, extraction.restore_fields(data, refreshed_audit(db, row, state))))
         anchor_initial_receipts(data)
+        options_of.settle(data)
         conversation.imply_label_receipts(data)
         conversation.imply_entity_receipts(data)
         conversation.imply_branch_choices(data)
@@ -781,6 +941,25 @@ def rederive(db, row, state):
         same_clause(data)
         if _receipts(data) == before:
             break
+
+
+def form_fields(data, audit):
+    """What the cards add to a derived audit: groups the FORM proves, slots the USER filled."""
+    return signer.restore_fields(data, options_of.complete(data, audit)) if enabled(data) \
+        else audit
+
+
+def _people(db, row, data):
+    """Who may sign, read from the sources only while the card may ask it."""
+    from app import compilation_sessions as sessions
+    from app.compilation_conversation import signer_names
+    from app.compilation_global import load_document_corpus
+
+    answers = (data.get("dialogue") or {}).get("answers", {})
+    if all((answers.get("field:" + cid) or {}).get("domanda") for cid in signer_names(data)):
+        return {}  # Already chosen from the card, which kept the persons it showed.
+    return signer.persons(data, sessions.read_original(row), row["project_id"],
+                          load_document_corpus(db, row["project_id"]))
 
 
 def _receipts(data):
@@ -823,9 +1002,11 @@ def withdraw(data, key):
             users.pop(cid)
             answers.pop("field:" + cid, None)
         pending.extend(k for k, a in answers.items() if current in {
-            a.get("implied_by"), a.get("condition_group"), a.get("same_clause_as")})
-        if current != key:
-            answers.pop(current, None)
+            a.get("implied_by"), a.get("condition_group"), a.get("same_clause_as"),
+            a.get(signer.WITH)})
+        if current != key and answers.pop(current, None) and current.startswith("field:"):
+            users.pop(current.removeprefix("field:"), None)
+            dialogue.get("excluded_fields", {}).pop(current.removeprefix("field:"), None)
     archive(dialogue, key, reason="user_correction", message="Modifica dalla scheda")
     for cid, reason in list(dialogue.get("excluded_fields", {}).items()):
         if reason.get("key") == key:
@@ -848,15 +1029,18 @@ def _date(value):
         return normalize_date(value)
 
 
-def to_reply(data, q, shown, answer, slot):
+def _reply(action, quote, **extra):
+    return CardReply(slot=1, action=action, user_quote=quote, **extra)
+
+
+def to_reply(data, q, shown, answer, person=None):
     """The backend reply of one structured answer; ValueError says what to correct."""
     from app.compilation_user_extraction import groups, simple_name
 
-    def reply(action, quote, **extra):
-        return CardReply(slot=slot, action=action, user_quote=quote, **extra)
-
+    reply = _reply
     options = {o["id"]: o for o in shown["opzioni"]}
-    chosen = answer.id_opzioni or ([answer.id_opzione] if answer.id_opzione else [])
+    chosen = [] if person else answer.id_opzioni or (
+        [answer.id_opzione] if answer.id_opzione else [])
     if chosen == [EMPTY]:
         return reply("SKIP", "Lascia vuoto")
     if chosen:
@@ -881,7 +1065,7 @@ def to_reply(data, q, shown, answer, slot):
     elif shown["tipo"] in {"si_no", "scelta_multipla"} or q["kind"] == "choice":
         raise ValueError("Scegli una delle opzioni")
     else:
-        value = answer.valore.strip()
+        value = person or answer.valore.strip()
     if not value or _CONTROL.search(value):
         raise ValueError("Scrivi un valore")
     if shown["tipo"] == "data":
@@ -904,7 +1088,10 @@ def prepare(db, row, state, submitted):
         raise HTTPException(409, "Questa compilazione non usa le schede")
     counts = Counter(a.id_domanda for a in submitted)
     given = _given(data)
-    current = {q["key"]: q for q in open_questions(data)}
+    def askable():
+        return {q["key"]: q for q in [*open_questions(data), *options_of.optional_questions(data)]}
+
+    current, people = askable(), _people(db, row, data)
     errors = {k: "Risposta ripetuta" for k, n in counts.items() if n > 1}
     errors |= {k: "Domanda non più aperta: aggiorna la scheda" for k in counts
                if k not in current and k not in given}
@@ -913,33 +1100,54 @@ def prepare(db, row, state, submitted):
     if changed := [k for k in counts if k not in current]:
         typed = {a.id_domanda for a in submitted if a.valore is not None}
         reopened = {k: q for k in changed if (q := _condition_question(data, k, given[k]))}
+        signing = {"field:" + name for name in signer.names(data)}
         for key in changed:
-            if not (key.startswith("field:") and key in typed):
+            if key in signing or not (key.startswith("field:") and key in typed):
                 withdraw(data, key)  # A new value keeps the history of the one it replaces.
         rederive(db, row, state)
+        people = _people(db, row, data)
         from app.compilation_conversation import targets
 
         current = {**reopened, **{q["key"]: q for q in targets(data) if q["key"] in changed},
-                   **{q["key"]: q for q in open_questions(data)}}
+                   **askable()}
         errors = {k: "Per cambiare questa risposta scrivilo in chat" for k in counts
                   if k not in current}
         if errors:
             _invalid(errors)
-    shown = {d["id"]: d for d in describe_all(data, [current[k] for k in counts])}
+    shown = {d["id"]: d for d in describe_all(data, [current[k] for k in counts], people)}
     ordered = sorted(submitted, key=lambda a: ORDER[current[a.id_domanda]["kind"]])
     slots, replies = {}, []
-    for n, answer in enumerate(ordered, 1):
+
+    def add(q, public, question, answer, reply, **card):
+        slot = len(slots) + 1
+        slots[slot] = {**q, "slot": slot, "question": question, "card": {
+            "origin": "scheda", "ambiguity_check": "STRUCTURED_ANSWER", **card}}
+        replies.append(reply.model_copy(update={"slot": slot}))
+
+    for answer in ordered:
         q, public = current[answer.id_domanda], shown[answer.id_domanda]
         try:
-            replies.append(to_reply(data, q, public, answer, n))
+            person, box = None, []
+            if public["tipo"] == "persona" and answer.id_opzione != EMPTY:
+                person, box = signer.read(data, signer.group_of(data, q), public, answer)
+            elif answer.campi:
+                raise ValueError("Questa domanda non ha altri campi")
+            reply = to_reply(data, q, public, answer, person)
         except ValueError as exc:
             errors[answer.id_domanda] = str(exc)
             continue
-        slots[n] = {**q, "slot": n, "question": q["question"] if q.get("authorization")
-                    else f"{public['etichetta']}\n{public['clausola']}".strip(),
-                    "card": {"origin": "scheda", "ambiguity_check": "STRUCTURED_ANSWER",
-                             "domanda": public, "risposta": answer.model_dump(
-                                 exclude_none=True, exclude={"id_domanda"})}}
+        if q["kind"] == "choice" and reply.action == "VALUE":
+            options_of.before_choice(data, q["choice_group_id"])
+        add(q, public, q["question"] if q.get("authorization") else
+            f"{public['etichetta']}\n{public['clausola']}".strip(), answer, reply,
+            domanda=public, risposta=answer.model_dump(exclude_none=True, exclude={"id_domanda"}))
+        names = {c["id"]: c["etichetta"] for c in public["campi"]}
+        for cid, value in box:
+            add({"key": "field:" + cid, "kind": "value", "field_ids": [cid], "label": names[cid],
+                 "condition": "", "context": public["clausola"], "alternatives": []}, public,
+                f"{names[cid]} di chi firma", answer,
+                _reply("VALUE", value, value=value) if value else _reply("SKIP", "Lascia vuoto"),
+                **{signer.WITH: q["key"]})
     if errors:
         _invalid(errors)
     return slots, replies, "\n".join(r.user_quote for r in replies)
@@ -957,8 +1165,13 @@ _REASONS = {
 
 def refused(slots, errors):
     """A backend check refused an answer: nothing of the submission is stored."""
-    _invalid({slots[n]["key"]: _REASONS.get(reason, "Valore non valido per questo campo")
-              for n, reason in errors.items()})
+    found = {}
+    for n, reason in errors.items():
+        said = _REASONS.get(reason, "Valore non valido per questo campo")
+        box = slots[n]["card"].get(signer.WITH)  # Shown beside the question it was typed in.
+        found.setdefault(box or slots[n]["key"], []).append(
+            f"{slots[n]['label']}: {said[:1].lower() + said[1:]}" if box else said)
+    _invalid({key: ". ".join(reasons) for key, reasons in found.items()})
 
 
 @one_form()
@@ -972,7 +1185,23 @@ def finish(db, row, state, *, changed=True, accepted=()):
         extraction.mark_usable(data, accepted)
         store_audit(data)
         review(data)
-    data["dialogue"] = present(data)
+    data["dialogue"] = present(data, people=_people(db, row, data))
+
+
+@one_form()
+def opened(db, row, state):
+    """The first card, after the model reviewed the analysis: what the FORM and the request
+    already settle is derived now, so nothing already said is asked."""
+    data = state["global_compilation"]
+    dialogue = data.get("dialogue") or {}
+    if not enabled(data) or dialogue.get("phase") != "READY" or dialogue.get("error"):
+        return
+    message = dialogue.get("message")
+    rederive(db, row, state)
+    store_audit(data)
+    review(data)
+    data["dialogue"]["reviewed_by_answer"] = []
+    data["dialogue"] = {**present(data, people=_people(db, row, data)), "message": message}
 
 
 @one_form()

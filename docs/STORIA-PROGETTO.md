@@ -288,7 +288,7 @@ successiva a quella del lavoro.
 | `sezioni-2026-12-14` | 14 dic | Profilo del branch `v5-generico`: scelte e nome del firmatario dal registro, luogo e data, soggetto dalla clausola, regole specifiche rimosse (ADR-17…ADR-21) |
 | `sezioni-2026-12-15` | 15 dic | Profilo del tag `rilascio/v6` (flag `dialogue_coverage_revision`): ADR-22…ADR-27 |
 | `sezioni-2026-12-16` | 16 dic | Profilo attuale (branch `v6`, tag `rilascio/v6.1`, flag `initial_request_revision`): ADR-28 |
-| v7-dialogo | 22 dic | Stesso motore di v6.0.1; con `MAPI_DIALOGO_A_SCHEDE=1` dialogo a schede (ADR-29) |
+| v7-dialogo | 22 – 26 dic | Stesso motore di v6.0.1; con `MAPI_DIALOGO_A_SCHEDE=1` dialogo a schede, domande riviste il 26 dicembre (ADR-29) |
 
 **Tag di rilascio** (rinominati il 15 dicembre, stessi commit): `rilascio/v5-generico` (prima `v5-generico`) e `rilascio/v6` (prima `v6`). I branch `v5-generico` e `v6` restano con il loro nome.
 
@@ -1042,7 +1042,30 @@ Regole generalizzate:
   vengono dalla scheda. I 3 errati di Minervino sono i nomi designati, che il gold vuole con titolo
   e prestazioni. La prima run di Minervino a flag acceso, prima della correzione, aveva perso
   esecutori e casella (60 campi). Costo totale delle sei run: 0,74 $.
-- **Stato:** branch `v7-dialogo`, non unito; in attesa della prova dell'utente.
+- **Correzioni del 26 dicembre, dopo la prova dell'utente su Cesano.** Grafica confermata, domande
+  no. Un giro solo, senza regole legate a un modulo e senza toccare analisi, verifica e gold:
+  - *domande e clausola* (`compilation_card_text.py`): ogni domanda dice che cosa serve, a partire
+    dal tipo di dato e non dall'etichetta; la clausola mostra ogni spazio come `____` ed evidenzia
+    quello in questione. Prima due etichette divise solo da spazi finivano attaccate;
+  - *firmatario* (`compilation_card_signer.py`): persone delle fonti con un ruolo valido oggi, o
+    alla data indicata dall'utente, con ruolo e fonte, più «Altra persona»; nessuna preselezionata.
+    Dopo la scelta un solo riquadro mostra i dati che si scrivono, modificabili, e i campi senza
+    dato. Un valore lasciato com'è conserva la fonte; uno cambiato o aggiunto è USER;
+  - *alternative* (`compilation_card_options.py`): le opzioni di un gruppo sono una domanda sola. La
+    scelta decide anche le condizioni che dicono «questa opzione» e il dato documentato stampato
+    accanto. **Deroga a V14 e ADR-12, solo a flag acceso:** la scelta esplicita di quell'opzione,
+    che mostra il dato, vale come assenso. Se il testo dichiara o attesta qualcosa, l'assenso
+    separato resta;
+  - *«Autorizzi questa dichiarazione?»* compare solo per dichiarazioni e attestazioni, con la
+    clausola intera; le altre conferme chiedono se la voce vale;
+  - *data*: oggi è una proposta, scritta solo dopo la conferma;
+  - *contatore*: compilati, da decidere, lasciati vuoti dall'utente, senza dato nelle fonti, non
+    ancora chiesti; ogni campo sta in una voce sola. Le categorie di servizi mai chieste si offrono
+    in gruppi facoltativi a scelta multipla.
+- **Limite che resta nell'analisi.** Nella riga del firmatario di Cesano 7 dati su 15 (studio,
+  partita IVA, recapiti) esistono nelle fonti ma sono dell'azienda: l'analisi non li propone, o la
+  verifica del soggetto li respinge. La scheda li mostra senza dato e non aggira il controllo.
+- **Stato:** branch `v7-dialogo`, non unito; in attesa della seconda prova dell'utente.
 
 ### Decisioni minori
 

@@ -2,7 +2,7 @@ import type { CardQuestion, CompilationCardsState, CompilationSession } from '..
 
 // Invented questions, shaped as the backend describes them.
 export function question(overrides: Partial<CardQuestion>): CardQuestion {
-  return { id: 'q', tipo: 'testo', argomento: 'altri', etichetta: 'Domanda', clausola: '', opzioni: [], campi: [],
+  return { id: 'q', tipo: 'testo', argomento: 'altri', etichetta: 'Domanda', clausola: '', spazi: [], opzioni: [], campi: [],
     proposto: null, dichiarazione: false, nota: '', sblocca: 1, ...overrides }
 }
 
@@ -14,20 +14,35 @@ export const QUESTIONS: CardQuestion[] = [
     etichetta: 'Questa parte del modulo vale nel vostro caso?', clausola: 'partecipa come società di ingegneria',
     opzioni: YES_NO, sblocca: 9, campi: [{ id: 'p1', etichetta: 'Denominazione', valore: 'Aurora S.r.l.',
       fonte: { nome: 'visura.txt', citazione: 'Denominazione: Aurora S.r.l.' } }] }),
-  question({ id: 'field:p3', argomento: 'firmatario', etichetta: 'Il sottoscritto', clausola: 'Il sottoscritto ______',
-    proposto: { valore: 'Ada Neri', fonte: { nome: 'visura.txt', citazione: 'Amministratore: Ada Neri' } } }),
+  question({ id: 'field:p3', tipo: 'persona', argomento: 'firmatario', etichetta: 'Chi firma la domanda?',
+    clausola: 'Il sottoscritto ____ nato a ____ il ____', spazi: [0],
+    opzioni: [{ id: 'persona_ada_neri', etichetta: 'Ada Neri', dettaglio: 'amministratore unico',
+      fonte: { nome: 'visura.txt', citazione: 'Amministratore unico: Ada Neri' },
+      valori: { p4: { valore: 'Bari', fonte: { nome: 'visura.txt', citazione: 'nata a Bari' } } } },
+    { id: 'persona_eva_rosa', etichetta: 'Eva Rosa', dettaglio: 'direttore tecnico',
+      fonte: { nome: 'visura.txt', citazione: 'Direttore tecnico: Eva Rosa' }, valori: {} },
+    { id: 'altra_persona', etichetta: 'Altra persona' }],
+    campi: [{ id: 'p4', etichetta: 'Luogo di nascita', valore: null, fonte: null, motivo: 'scartato' },
+      { id: 'p5', etichetta: 'Data di nascita', valore: null, fonte: null, motivo: 'assente' }] }),
   question({ id: 'authorization:a1', tipo: 'si_no', argomento: 'dichiarazioni', dichiarazione: true,
-    etichetta: 'Autorizzi questa dichiarazione del modulo?', clausola: DECLARATION, opzioni: YES_NO }),
+    etichetta: 'Autorizzi questa dichiarazione?', clausola: DECLARATION, opzioni: YES_NO }),
   question({ id: 'choice:g1', tipo: 'scelta_multipla', argomento: 'incarichi', etichetta: 'Quali settori scegli?',
     opzioni: [{ id: 'g1.a', etichetta: 'Strutture' }, { id: 'g1.b', etichetta: 'Impianti' }] }),
-  question({ id: 'field:p9', tipo: 'data', argomento: 'luogo_data', etichetta: 'Data' }),
+  question({ id: 'field:p9', tipo: 'data', argomento: 'luogo_data', etichetta: 'Con quale data firmi?',
+    clausola: 'data ____', spazi: [0], proposto: { valore: '15/10/2026', fonte: null, etichetta: 'Proposta: oggi' } }),
 ]
 
+export const OPTIONAL: CardQuestion[] = ['Progettazione', 'Direzione lavori'].map((title, index) => question({
+  id: `choice:facoltativo_${index}`, tipo: 'scelta_multipla', etichetta: `Quali voci scegli per «${title}»?`,
+  clausola: 'di essere inserito nell’elenco per le seguenti categorie:', opzioni: [
+    { id: `f${index}.a`, etichetta: title }, { id: `f${index}.b`, etichetta: 'Strade', livello: 1 }] }))
+
 export function cardsState(overrides: Partial<CompilationCardsState> = {}): CompilationCardsState {
-  return { domande: QUESTIONS, altre: 1, argomenti: { firmatario: 'Firmatario', societa: 'Società',
+  return { domande: QUESTIONS, altre: 1, facoltative: [], argomenti: { firmatario: 'Firmatario', societa: 'Società',
     partecipazione: 'Forma di partecipazione', dichiarazioni: 'Dichiarazioni', incarichi: 'Incarichi e preferenze',
     luogo_data: 'Luogo e data', altri: 'Altri dati' }, risposte: [], nuovi: [],
-    avanzamento: { compilati: 3, da_decidere: 12, vuoti: 5, totale: 20 }, ...overrides }
+    avanzamento: { compilati: 3, da_decidere: 6, a_mano: 0, lasciati_vuoti: 1, senza_dato: 2,
+      non_chiesti: 8, totale: 20 }, ...overrides }
 }
 
 export function cardsSession(schede = cardsState(), overrides: Partial<CompilationSession> = {}) {

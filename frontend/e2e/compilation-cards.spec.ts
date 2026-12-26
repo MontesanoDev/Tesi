@@ -13,7 +13,7 @@ test('schede: più risposte in un invio, errore, modifica, bozza e chat libera',
   let drafts = 0
   let state: CompilationSession | null = null
   const extra: CardQuestion = { ...QUESTIONS[1], id: 'field:p10', argomento: 'altri', etichetta: 'Numero di iscrizione',
-    clausola: 'Iscrizione al n. ______', proposto: null, tipo: 'scelta_singola', opzioni: [
+    clausola: 'Iscrizione al n. ____', spazi: [0], campi: [], proposto: null, tipo: 'scelta_singola', opzioni: [
       { id: 'valore_1', etichetta: 'BA-654321', fonte: { nome: 'visura.txt', citazione: 'REA: BA-654321' } },
       { id: 'valore_2', etichetta: '01234560981', fonte: { nome: 'visura.txt', citazione: 'P. IVA' } }] }
 
@@ -57,15 +57,16 @@ test('schede: più risposte in un invio, errore, modifica, bozza e chat libera',
       const answers = body.risposte as CardAnswer[]
       expect(body.version).toBe(state!.version)
       submissions.push(answers)
-      const wrong = answers.find((answer) => answer.id_domanda === 'field:p3' && answer.valore === 'non so')
+      const wrong = answers.find((answer) => answer.id_domanda === 'field:p3' && answer.campi?.p5 === 'ieri')
       if (wrong) return route.fulfill({ status: 422, json: { detail: { message: 'Alcune risposte vanno corrette. Nulla è stato salvato.',
-        risposte: [{ id_domanda: 'field:p3', errore: 'Scrivi soltanto nome e cognome' }] } } })
+        risposte: [{ id_domanda: 'field:p3', errore: 'Data di nascita: scrivi giorno/mese/anno' }] } } })
       const card = state!.global_compilation!.schede!
       const known = [...card.domande, ...card.risposte.map((answer) => answer.domanda!)]
       const given: CardGivenAnswer[] = answers.map((answer) => {
         const question = known.find((item) => item.id === answer.id_domanda)!
         return { id: question.id, etichetta: question.etichetta, clausola: question.clausola, argomento: question.argomento,
-          risposta: label(question, answer), origine: 'scheda', domanda: question }
+          risposta: label(question, answer), origine: 'scheda', domanda: question,
+          scelta: question.tipo === 'persona' ? answer : null }
       })
       const sent = new Set(answers.map((answer) => answer.id_domanda))
       const first = submissions.length === 2
@@ -73,7 +74,7 @@ test('schede: più risposte in un invio, errore, modifica, bozza e chat libera',
         domande: [...card.domande.filter((question) => !sent.has(question.id)), ...(first ? [extra] : [])],
         risposte: [...card.risposte.filter((answer) => !sent.has(answer.id)), ...given],
         nuovi: first ? [{ id: 'p1', etichetta: 'Denominazione', valore: 'Aurora S.r.l.', fonte: { nome: 'visura.txt', citazione: '' } }] : [],
-        avanzamento: { compilati: 14, da_decidere: 1, vuoti: 5, totale: 20 } }), {
+        avanzamento: { compilati: 14, da_decidere: 1, a_mano: 0, lasciati_vuoti: 1, senza_dato: 4, non_chiesti: 0, totale: 20 } }), {
         version: state!.version + 1, last_generation: state!.last_generation && { ...state!.last_generation, changes_since_export: true } })
       state.global_compilation!.dialogue!.message = 'Risposte registrate. Rispondi nella scheda, oppure scrivimi qui.'
       return route.fulfill({ json: state })
@@ -98,14 +99,16 @@ test('schede: più risposte in un invio, errore, modifica, bozza e chat libera',
   await page.getByRole('button', { name: 'Invia', exact: true }).click()
   const card = page.getByRole('form', { name: 'Domande per completare il modulo' })
   await expect(card.locator('fieldset')).toHaveCount(5)
-  await expect(card.getByRole('status')).toContainText('3 campi compilati')
+  await expect(card.getByRole('status')).toContainText('3 compilati')
 
-  // Nothing is chosen for the user; the declaration is whole; only a sourced text is prefilled.
+  // Nothing is chosen for the user, not even who signs; the declaration is whole; today is a proposal.
   for (const option of await card.getByRole('radio').all()) await expect(option).not.toBeChecked()
-  const declaration = card.getByRole('group', { name: 'Autorizzi questa dichiarazione del modulo?' })
+  const declaration = card.getByRole('group', { name: 'Autorizzi questa dichiarazione?' })
   await expect(declaration.getByText(QUESTIONS[2].clausola)).toBeVisible()
-  const signer = card.getByRole('textbox', { name: 'Il sottoscritto' })
-  await expect(signer).toHaveValue('Ada Neri')
+  const signer = card.getByRole('group', { name: 'Chi firma la domanda?' })
+  await expect(signer.locator('mark')).toHaveCount(1)
+  await expect(signer.getByRole('radio', { name: /Ada Neri/ })).toHaveAccessibleName(/amministratore unico.*visura\.txt/)
+  await expect(card.getByText('Proposta: oggi')).toBeVisible()
   await expect(card.getByRole('button', { name: /tutt/i })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('scheda.png') })
 
@@ -115,28 +118,35 @@ test('schede: più risposte in un invio, errore, modifica, bozza e chat libera',
   await page.keyboard.press('Space')
   await expect(branch.getByRole('radio', { name: 'Sì' })).toBeChecked()
   await page.keyboard.press('Tab')
-  await expect(signer).toBeFocused()
-  await signer.fill('non so')
+  await expect(signer.getByRole('radio').first()).toBeFocused()
+  await page.keyboard.press('Space')
+  const born = signer.getByRole('textbox', { name: /Data di nascita/ })
+  await expect(signer.getByRole('textbox', { name: /Luogo di nascita/ })).toHaveValue('Bari')
   await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await expect(born).toBeFocused()
+  await born.fill('ieri')
+  await page.screenshot({ path: testInfo.outputPath('scheda-persona.png') })
   await page.keyboard.press('Tab')
   await expect(declaration.getByRole('radio').first()).toBeFocused()
   await page.keyboard.press('ArrowRight')
   await expect(declaration.getByRole('radio', { name: 'No' })).toBeChecked()
   await card.getByRole('checkbox', { name: 'Impianti' }).focus()
   await page.keyboard.press('Space')
-  await card.getByLabel('Data', { exact: true }).fill('2026-10-15')
+  await card.getByRole('textbox', { name: 'Con quale data firmi?' }).fill('16/10/2026')
   await card.getByRole('button', { name: 'Conferma risposte' }).focus()
   await page.keyboard.press('Enter')
 
   // Refused: the reason is beside its question and nothing typed is lost.
-  await expect(card.getByRole('group', { name: 'Il sottoscritto' }).getByRole('alert')).toHaveText('Scrivi soltanto nome e cognome')
+  await expect(signer.getByRole('alert').first()).toHaveText('Data di nascita: scrivi giorno/mese/anno')
   await expect(declaration.getByRole('radio', { name: 'No' })).toBeChecked()
-  await signer.fill('Ada Neri')
+  await born.fill('01/01/1980')
   await card.getByRole('button', { name: 'Conferma risposte' }).click()
-  await expect(card.getByRole('status')).toContainText('14 campi compilati')
-  expect(submissions[1]).toEqual([{ id_domanda: 'condition:c1', id_opzione: 'si' }, { id_domanda: 'field:p3', valore: 'Ada Neri' },
+  await expect(card.getByRole('status')).toContainText('14 compilati')
+  expect(submissions[1]).toEqual([{ id_domanda: 'condition:c1', id_opzione: 'si' }, { id_domanda: 'field:p3', id_opzione: 'persona_ada_neri',
+    campi: { p5: '01/01/1980' } },
     { id_domanda: 'authorization:a1', id_opzione: 'no' }, { id_domanda: 'choice:g1', id_opzioni: ['g1.b'] },
-    { id_domanda: 'field:p9', valore: '2026-10-15' }])
+    { id_domanda: 'field:p9', valore: '16/10/2026' }])
   expect(turns).toHaveLength(1)
 
   // Only the new question is left; what was answered is in the summary and can be changed.
@@ -144,8 +154,10 @@ test('schede: più risposte in un invio, errore, modifica, bozza e chat libera',
   await expect(card.getByRole('group', { name: 'Numero di iscrizione' })).toContainText('visura.txt')
   await card.getByText('Risposte date (5)').click()
   await page.screenshot({ path: testInfo.outputPath('scheda-riepilogo.png') })
-  await card.getByRole('button', { name: 'Modifica: Il sottoscritto' }).click()
-  await signer.fill('Ugo Bianchi')
+  await card.getByRole('button', { name: 'Modifica: Chi firma la domanda?' }).click()
+  await expect(signer.getByRole('radio', { name: /Ada Neri/ })).toBeChecked()
+  await signer.getByRole('radio', { name: 'Altra persona' }).check()
+  await signer.getByRole('textbox', { name: 'Nome e cognome' }).fill('Ugo Bianchi')
   await card.getByRole('button', { name: 'Conferma risposte' }).click()
   await expect(card.getByRole('listitem').filter({ hasText: 'Ugo Bianchi' })).toBeVisible()
   expect(submissions[2]).toEqual([{ id_domanda: 'field:p3', valore: 'Ugo Bianchi' }])
