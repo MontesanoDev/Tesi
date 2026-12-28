@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { cardsSession, cardsState, QUESTIONS } from '../src/test/cards'
+import { cardsSession, cardsState, COMPANY, QUESTIONS, VOICES } from '../src/test/cards'
 import type { CardAnswer, CardGivenAnswer, CardQuestion, CompilationSession, ConversationTurnData } from '../src/types'
 
 // Browser integration only: isolated, simulated API; the real provider is checked separately.
@@ -178,5 +178,77 @@ test('schede: più risposte in un invio, errore, modifica, bozza e chat libera',
   await page.reload()
   await expect(card.getByText('Risposte date (6)')).toBeVisible()
   await expect(card.getByRole('button', { name: 'Scarica bozza' })).toBeEnabled()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+test('schede: voci con casella e dati della società', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const base = '/api/projects/alpha'
+  const form = { id: 42, name: 'modulo.docx', kind: 'form', metadata: 'Word', status: 'Caricato' }
+  const reference = { form_id: 42, name: form.name }
+  const submissions: CardAnswer[][] = []
+  let state = cardsSession(cardsState({ domande: VOICES, altre: 0 }))
+  const turn: ConversationTurnData = { id: 1, question: 'me lo compili?', answer: 'Analizzo il modulo.',
+    compilation: { session_id: 'session-1', action: 'start' }, generation_status: 'direct', citations: [], evidence: [],
+    missing_information: [], notice: null, model: 'simulato', total_tokens: 1, form_reference: reference }
+  let started = false
+  await page.route('**/api/**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/settings/ai') return route.fulfill({ json: { profiles: [], default_profile_id: null } })
+    if (path.endsWith('/ai-model')) return route.fulfill({ json: { profile_id: null, effective_profile: null } })
+    if (path === base) return route.fulfill({ json: { id: 'alpha', title: 'Iscrizione elenco', description: 'Prova isolata',
+      status: 'Bozza', status_tone: 'info', updated_label: '', source_count: 0, model_count: 1, instructions: '',
+      call_fact_count: 0, missing_fact_count: 0, knowledge_sources: [], conversations: [], files: [form] } })
+    if (path === `${base}/answer`) {
+      started = true
+      return route.fulfill({ json: { ...turn, turn_id: 1, conversation_id: 'chat-1' } })
+    }
+    if (path === `${base}/conversations/chat-1`) return route.fulfill({ json: { id: 'chat-1', project_id: 'alpha',
+      title: 'Compilazione', metadata: '', target: 'chat', form_reference: reference, turns: [turn] } })
+    if (path === `${base}/compilation-sessions`) return route.fulfill({ json: started ? [state] : [] })
+    if (path.endsWith('/session-1/risposte')) {
+      const answers = request.postDataJSON().risposte as CardAnswer[]
+      submissions.push(answers)
+      const doubled = answers.filter((answer) => answer.id_opzione === 'si' && !answer.conferma && answer.id_domanda !== COMPANY.id)
+      if (doubled.length > 1) return route.fulfill({ status: 422, json: { detail: { message: 'Alcune risposte vanno corrette.',
+        risposte: VOICES.map((voice, index) => ({ id_domanda: voice.id,
+          errore: `Nello stesso elenco c'è un Sì anche per «${VOICES[1 - index].casella!.etichetta}».`,
+          da_confermare: [VOICES[1 - index].casella] })) } } })
+      state = cardsSession(cardsState({ altre: 0, domande: submissions.length < 3 ? [COMPANY] : [] }), { version: state.version + 1 })
+      return route.fulfill({ json: state })
+    }
+    if (path.endsWith('/session-1')) return route.fulfill({ json: state })
+    return route.fulfill({ json: [] })
+  })
+
+  await page.goto('/projects/alpha')
+  await page.getByRole('textbox', { name: 'Messaggio per l’assistente' }).fill('me lo compili?')
+  await page.getByRole('button', { name: 'Invia', exact: true }).click()
+  const card = page.getByRole('form', { name: 'Domande per completare il modulo' })
+  const voices = card.getByRole('group', { name: 'Questa voce del modulo vale per voi?' })
+  await expect(voices).toHaveCount(2)
+  await expect(voices.first()).toContainText('Sì: spunto «Della società» e scrivo:')
+  for (const option of await card.getByRole('radio').all()) await expect(option).not.toBeChecked()
+  await page.screenshot({ path: testInfo.outputPath('scheda-voci.png') })
+  for (const index of [0, 1]) await voices.nth(index).getByRole('radio', { name: 'Sì' }).check()
+  await card.getByRole('button', { name: 'Conferma risposte' }).click()
+  const together = card.getByRole('checkbox', { name: /Confermo: vale insieme a/ })
+  await expect(together).toHaveCount(2)
+  for (const index of [0, 1]) await expect(together.nth(index)).not.toBeChecked()
+  await page.screenshot({ path: testInfo.outputPath('scheda-voci-conferma.png') })
+  for (const index of [0, 1]) await together.nth(index).check()
+  await card.getByRole('button', { name: 'Conferma risposte' }).click()
+  expect(submissions[1].map((answer) => answer.conferma)).toEqual([['v1.cb'], ['v0.cb']])
+
+  const company = card.getByRole('group', { name: COMPANY.etichetta })
+  await expect(company.getByRole('textbox', { name: /Comune/ })).toHaveValue('Bari')
+  await expect(card.getByRole('button', { name: 'Conferma risposte' })).toBeDisabled()
+  await company.getByRole('textbox', { name: /Telefono/ }).fill('080 7654321')
+  await company.getByRole('radio', { name: 'Sì' }).check()
+  await page.screenshot({ path: testInfo.outputPath('scheda-societa.png') })
+  await card.getByRole('button', { name: 'Conferma risposte' }).click()
+  await expect(card.getByRole('heading', { name: 'Nessuna domanda aperta' })).toBeVisible()
+  expect(submissions[2]).toEqual([{ id_domanda: COMPANY.id, id_opzione: 'si', campi: { s2: '080 7654321' } }])
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })

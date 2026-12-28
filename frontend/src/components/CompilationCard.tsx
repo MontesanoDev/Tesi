@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type
 import { api } from '../api'
 import { byTopic, cardAnswer, clauseParts, currentCard, draftOfAnswer, EMPTY, initialDraft, OTHER,
   type CardDraft } from '../compilationCards'
-import type { CardAnswer, CardAnswerError, CardField, CardGivenAnswer, CardOption, CardQuestion, CardSource,
+import type { CardAnswer, CardAnswerError, CardBox, CardField, CardGivenAnswer, CardOption, CardQuestion, CardSource,
   CompilationCardsState, CompilationSession } from '../types'
 import './CompilationCard.css'
 
@@ -48,6 +48,58 @@ function Clause({ id, question }: { id: string; question: CardQuestion }) {
     : <span key={index} className={part.blank ? 'is-blank' : undefined}>{part.text}</span>)}</blockquote>
 }
 
+// What each answer to a voice of the FORM does, said before the click.
+function Voice({ box, fields }: { box: CardBox; fields: CardField[] }) {
+  const known = fields.filter((field) => field.valore !== null || field.alternative?.length)
+  return <div className="compilation-card__written">
+    <p className="compilation-card__note"><strong>Sì:</strong> spunto «{box.etichetta}»{known.length ? ' e scrivo:' : '.'}</p>
+    {known.length > 0 && <Fields fields={known} />}
+    <p className="compilation-card__note"><strong>No:</strong> non spunto la casella e non scrivo niente.</p>
+  </div>
+}
+
+// One value that can be corrected, with its source while it is the one of the source.
+function Datum({ field, value, known, disabled, hint, onChange }: {
+  field: CardField
+  value: string
+  known?: { valore: string; fonte: CardSource | null }
+  disabled: boolean
+  hint?: string
+  onChange: (value: string) => void
+}) {
+  return <label className="compilation-card__datum">
+    <span>{field.etichetta}</span>
+    <input className="compilation-card__input" value={value} maxLength={1500} disabled={disabled}
+      onChange={(event) => onChange(event.target.value)} />
+    {known ? value === known.valore ? <Source source={known.fonte} /> : <small>modificato da te</small>
+      : hint && !value && <small>{hint}</small>}
+  </label>
+}
+
+// Only what differs from the value of the source is sent, and is the USER's.
+function changed(draft: CardDraft, id: string, typed: string, before: string): CardDraft {
+  const { [id]: _previous, ...others } = draft.fields ?? {}
+  return { ...draft, fields: typed === before ? others : { ...others, [id]: typed } }
+}
+
+// The data of the company, all in sight and editable: nothing is written without the yes.
+function CompanyBox({ question, draft, disabled, onChange }: {
+  question: CardQuestion
+  draft: CardDraft
+  disabled: boolean
+  onChange: (draft: CardDraft) => void
+}) {
+  return <div className="compilation-card__person" role="group" aria-label="Dati della società da confermare">
+    {question.campi.map((field) => <Datum key={field.id} field={field} disabled={disabled}
+      value={draft.fields?.[field.id] ?? field.valore ?? ''} known={{ valore: field.valore ?? '', fonte: field.fonte }}
+      onChange={(typed) => onChange(changed(draft, field.id, typed, field.valore ?? ''))} />)}
+  </div>
+}
+
+const HINTS: Record<string, string> = {
+  scartato: 'nelle fonti c’è un valore, ma non risulta di questa persona',
+  societa: 'nelle fonti c’è il dato della società: te lo propongo dopo, se firmi per lei' }
+
 // The data written for the chosen person: every value can be changed, every gap can be filled.
 function PersonBox({ question, person, draft, disabled, onChange }: {
   question: CardQuestion
@@ -60,19 +112,9 @@ function PersonBox({ question, person, draft, disabled, onChange }: {
   const missing = question.campi.filter((field) => !person.valori?.[field.id])
   const input = (field: CardField) => {
     const known = person.valori?.[field.id]
-    const value = draft.fields?.[field.id] ?? known?.valore ?? ''
-    return <label key={field.id} className="compilation-card__datum">
-      <span>{field.etichetta}</span>
-      <input className="compilation-card__input" value={value} maxLength={1500} disabled={disabled}
-        onChange={(event) => {
-          const { [field.id]: _previous, ...others } = draft.fields ?? {}
-          const typed = event.target.value
-          onChange({ ...draft, fields: typed === (known?.valore ?? '') ? others : { ...others, [field.id]: typed } })
-        }} />
-      {known ? value === known.valore ? <Source source={known.fonte} /> : <small>modificato da te</small>
-        : field.motivo === 'scartato' && !value
-          && <small>nelle fonti c’è un valore, ma non risulta di questa persona</small>}
-    </label>
+    return <Datum key={field.id} field={field} known={known} disabled={disabled} hint={HINTS[field.motivo ?? '']}
+      value={draft.fields?.[field.id] ?? known?.valore ?? ''}
+      onChange={(typed) => onChange(changed(draft, field.id, typed, known?.valore ?? ''))} />
   }
   const name = person.id === OTHER
   return <div className="compilation-card__person" role="group" aria-label="Dati da scrivere nel modulo">
@@ -146,8 +188,11 @@ function QuestionField({ question, draft, error, disabled, repeated = false, onC
         <summary>Leggi questa parte del modulo</summary>
         <Clause id={`${id}-clause`} question={question} />
       </details>)}
-    {question.tipo === 'si_no' && <Unlocked fields={question.campi} when="Con un sì" />}
+    {question.casella ? <Voice box={question.casella} fields={question.campi} />
+      : question.tipo === 'si_no' && <Unlocked fields={question.campi} when="Con un sì" />}
     {question.nota && <p id={`${id}-note`} className="compilation-card__note">{question.nota}</p>}
+    {question.tipo === 'dati' && <CompanyBox question={question} draft={draft} disabled={disabled || empty}
+      onChange={onChange} />}
     <div className={`compilation-card__answers${listed ? ' is-list' : ''}`}>
       {question.tipo === 'testo' && <textarea className="compilation-card__input" rows={1} {...entry} />}
       {question.tipo === 'data' && <input className="compilation-card__input"
@@ -164,6 +209,11 @@ function QuestionField({ question, draft, error, disabled, repeated = false, onC
       && <p className="compilation-card__note">Valore proposto da <Source source={question.proposto.fonte} />:
         controllalo prima di confermare.{question.proposto.fonte?.citazione && <> «{question.proposto.fonte.citazione}»</>}</p>}
     {error && <p id={`${id}-error`} className="compilation-card__error" role="alert">{error}</p>}
+    {draft.together && <label className="compilation-card__option">
+      <input type="checkbox" checked={Boolean(draft.confirmed)} disabled={disabled}
+        onChange={(event) => onChange({ ...draft, confirmed: event.target.checked })} />
+      <span>Confermo: vale insieme a {draft.together.map(({ etichetta }) => `«${etichetta}»`).join(', ')}</span>
+    </label>}
   </fieldset>
 }
 
@@ -243,7 +293,13 @@ export function CompilationCard({ session, locked, onAnswer, onDraft }: {
   const field = (question: CardQuestion, repeated = false) => <QuestionField key={question.id} question={question}
     draft={draftOf(question)} error={errors[question.id]} disabled={busy} repeated={repeated}
     onChange={(draft) => {
-      setDrafts((all) => ({ ...all, [question.id]: draft }))
+      // Another choice may leave nothing to confirm: the backend says it again if there is.
+      const again = draft.options.join() !== draftOf(question).options.join()
+      setDrafts((all) => {
+        const next = { ...all, [question.id]: draft }
+        return again ? Object.fromEntries(Object.entries(next).map(([id, { together: _asked, confirmed: _said, ...rest }]) =>
+          [id, rest])) : next
+      })
       setErrors(({ [question.id]: _fixed, ...rest }) => rest)
     }} />
 
@@ -260,7 +316,12 @@ export function CompilationCard({ session, locked, onAnswer, onDraft }: {
     const { saved, refused } = await onAnswer(answers)
     if (refused.length) {
       setErrors(Object.fromEntries(refused.map((item) => [item.id_domanda, item.errore])))
-      setFailure('Alcune risposte vanno corrette: non ho salvato nulla.')
+      const doubled = new Map(refused.filter((item) => item.da_confermare).map((item) => [item.id_domanda, item.da_confermare]))
+      setDrafts((all) => ({ ...all, ...Object.fromEntries(shown.filter(({ id }) => doubled.has(id)).map((question) =>
+        [question.id, { ...draftOf(question), together: doubled.get(question.id), confirmed: false }])) }))
+      setFailure(refused.every((item) => item.da_confermare)
+        ? 'Hai detto Sì a più voci dello stesso elenco: conferma che valgono insieme. Non ho salvato nulla.'
+        : 'Alcune risposte vanno corrette: non ho salvato nulla.')
     } else if (saved) {
       const sent = new Set(answers.map((answer) => answer.id_domanda))
       setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !sent.has(id))))

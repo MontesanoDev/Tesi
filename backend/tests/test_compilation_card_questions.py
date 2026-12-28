@@ -467,7 +467,7 @@ async def test_without_the_flag_nothing_of_this_reaches_the_session(api, provide
     data = stored(s)
     assert not any(k.startswith("facoltativo_") for k in data["audit"]["choice_groups"])
     assert options_of.complete(data, data["audit"]) is data["audit"]
-    assert cards.form_fields(data, data["audit"]) is data["audit"]
+    assert cards.form_fields(data, data["audit"], None, "alpha", []) is data["audit"]
     assert options_of.asked_by_choice(data, "g") == set()
     pool = {q["key"] for q in dialogue.question_pool(data)}
     assert "choice:g" not in pool and "condition:c" in pool  # As in v6.

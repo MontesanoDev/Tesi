@@ -61,9 +61,15 @@ def block(data, group):
     def key(cid):
         return position.get(cid, 10**6), (candidates[cid].get("range") or [0])[0]
 
+    answers = (data.get("dialogue") or {}).get("answers", {})
+
     def free(cid):
         field = known.get(cid, {})
-        return not (_documented(field) or field.get("alternatives") or field.get("conditions")
+        conditions = field.get("conditions") or []
+        # The conditions of a refused proposal went with it; only an excluded part stays closed.
+        held = any(answers.get("condition:" + c, {}).get("applies") is False
+                   for c in conditions) or conditions and not field.get("validation_errors")
+        return not (_documented(field) or field.get("alternatives") or held
                     or field.get("kind") in _NO_VALUE or cid in others)
 
     return sorted((c for c, item in candidates.items()
@@ -83,12 +89,14 @@ def _label(data, group, cid):
 
 def box(data, group):
     """The slots of the block as public data, without a value: it depends on the person."""
+    from app.compilation_card_company import proposed
     from app.compilation_conversation import fields
 
-    known = fields(data)
+    known, company = fields(data), proposed(data, group["name_id"])
     return [{"id": cid, "etichetta": _label(data, group, cid), "valore": None, "fonte": None,
-             "alternative": [], "motivo": "scartato" if known.get(cid, {}).get(
-                 "validation_errors") else "assente"} for cid in block(data, group)]
+             "alternative": [], "motivo": "societa" if cid in company else
+             "scartato" if known.get(cid, {}).get("validation_errors") else "assente"}
+            for cid in block(data, group)]
 
 
 def target_fields(data):

@@ -175,7 +175,7 @@ export interface CardField {
   fonte: CardSource | null
   alternative?: string[]
   // Only in the box of the signer: the sources have no value, or one that is not this person's.
-  motivo?: 'assente' | 'scartato'
+  motivo?: 'assente' | 'scartato' | 'societa'
 }
 
 export interface CardOption {
@@ -191,15 +191,19 @@ export interface CardOption {
   livello?: number
 }
 
+export interface CardBox { id: string; etichetta: string }
+
 export interface CardQuestion {
   id: string
-  tipo: 'si_no' | 'scelta_singola' | 'scelta_multipla' | 'testo' | 'data' | 'persona'
+  tipo: 'si_no' | 'scelta_singola' | 'scelta_multipla' | 'testo' | 'data' | 'persona' | 'dati'
   argomento: string
   etichetta: string
   clausola: string
   // Which of the ____ of the clause the question is about.
   spazi: number[]
   opzioni: CardOption[]
+  // The box that a yes ticks, when the question is about one voice of the FORM.
+  casella?: CardBox
   campi: CardField[]
   proposto: { valore: string; fonte: CardSource | null; etichetta?: string } | null
   dichiarazione: boolean
@@ -235,9 +239,11 @@ export interface CardAnswer {
   id_opzioni?: string[]
   valore?: string
   campi?: Record<string, string>
+  // The other boxes of the same list that the USER confirmed to be true as well.
+  conferma?: string[]
 }
 
-export interface CardAnswerError { id_domanda: string; errore: string }
+export interface CardAnswerError { id_domanda: string; errore: string; da_confermare?: CardBox[] }
 
 export interface CompilationSession extends CompilationSessionSummary {
   global_compilation?: {

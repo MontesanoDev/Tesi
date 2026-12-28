@@ -1062,9 +1062,9 @@ Regole generalizzate:
   - *contatore*: compilati, da decidere, lasciati vuoti dall'utente, senza dato nelle fonti, non
     ancora chiesti; ogni campo sta in una voce sola. Le categorie di servizi mai chieste si offrono
     in gruppi facoltativi a scelta multipla.
-- **Limite che resta nell'analisi.** Nella riga del firmatario di Cesano 7 dati su 15 (studio,
+- **Limite dell'analisi, al 26 dicembre.** Nella riga del firmatario di Cesano 7 dati su 15 (studio,
   partita IVA, recapiti) esistono nelle fonti ma sono dell'azienda: l'analisi non li propone, o la
-  verifica del soggetto li respinge. La scheda li mostra senza dato e non aggira il controllo.
+  verifica del soggetto li respinge. La scheda li mostrava senza dato; ora li propone (regola 2).
 - **Misura del 26 dicembre (una run per caso, stesso copione, 0,26 $ in tutto):** a confronto con
   la run a flag spento del 22 dicembre.
 
@@ -1084,8 +1084,40 @@ Regole generalizzate:
 - **Limite emerso nella misura.** Le sei forme di partecipazione di Cesano diventano una domanda
   sola quando l'analisi le riconosce come gruppo: succede in 8 delle 19 run da v6 in poi. Quando
   manca, la scheda chiede «Questa voce del modulo vale per voi?» per la sola opzione con un dato;
-  il sì scrive la denominazione e non spunta la casella. Causa nell'analisi, non aggirata.
-- **Stato:** branch `v7-dialogo`, non unito; in attesa della seconda prova dell'utente.
+  il sì scriveva la denominazione e non spuntava la casella. La causa resta nell'analisi; dal 28
+  dicembre il sì spunta anche la casella (regola 1).
+- **Due regole del 28 dicembre, decise dall'utente.** Solo a flag acceso, senza toccare analisi,
+  verifica delle fonti e gold, e senza riferimenti a un modulo:
+  1. *Voce con casella fuori da un gruppo riconosciuto* (`compilation_card_voices.py`). Una riga con
+     una sola casella, che non dichiara e non impegna, è una domanda sola. La scheda dice prima del
+     clic che cosa succede: «Sì: spunto «…» e scrivo …», «No: non spunto la casella e non scrivo
+     niente». Il Sì spunta la casella (USER, decisione ADR-26) e scrive il dato collegato, che resta
+     SOURCE. Ogni voce aspetta il proprio Sì: quello dato a un'altra voce della stessa società non
+     vale per lei. Con più Sì nello stesso elenco nulla si salva finché l'utente non conferma che
+     valgono insieme. Le dichiarazioni vere restano con la loro autorizzazione. Vale per la scheda:
+     un «sì» scritto in chat scrive il dato e non spunta la casella.
+  2. *Dati della società nella clausola del firmatario* (`compilation_card_company.py`). Se chi firma
+     agisce per la società, un solo riquadro propone i valori della società letti nelle fonti (sede o
+     studio, recapiti, partita IVA), modificabili e con la fonte. Si scrivono solo dopo il Sì: il
+     valore resta SOURCE, la conferma è USER, un valore corretto è USER. Mai nascita, residenza,
+     codice fiscale, albo o posizioni previdenziali; mai se chi firma agisce in proprio, se le fonti
+     nominano più società o se due fonti danno valori diversi. Se cambia il firmatario o la forma di
+     partecipazione, la conferma decade. Il rifiuto della verifica del soggetto resta nell'audit. La
+     conferma si dà solo dalla scheda, non dalla chat.
+- **Otto test browser fallivano già prima di v7** (al commit `9b775e4`, su desktop e mobile). Non
+  riguardano le schede e non sono stati corretti. Causa di ciascuno:
+
+  | Test | Causa |
+  |---|---|
+  | `ai-providers` (scelta del servizio) | Il finto server risponde `[]` anche alle impostazioni di ricerca: il pannello aggiunto dopo legge un campo che manca e la pagina cade |
+  | `ai-settings` (modelli e scelta del progetto) | Crea un progetto sul backend vero: senza backend acceso si ferma; con uno isolato passa |
+  | `compilation-clarifications` (chiarimenti raggruppati) | Cerca il riquadro `.compilation-question`, tolto il 10 ottobre quando le domande sono passate nella chat |
+  | `visual`: flusso del progetto | Vuole i progetti dimostrativi del backend e poi il vecchio testo d'aiuto della chat, cambiato il 7 ottobre |
+  | `visual`: fonti Markdown nel contesto | Si aspetta il limite di 4000 caratteri nel campo della chat, tolto il 14 dicembre |
+  | `visual`: eliminazione del progetto | Apre un progetto dimostrativo del backend vero: con un backend isolato passa |
+  | `visual`: revisione del documento | Come sopra: passa con i dati dimostrativi |
+  | `visual`: conversazione senza fonti | Cerca la chat con il vecchio testo d'aiuto, cambiato il 7 ottobre |
+- **Stato:** branch `v7-dialogo`, non unito.
 
 ### Decisioni minori
 

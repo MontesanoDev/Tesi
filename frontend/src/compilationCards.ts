@@ -1,12 +1,14 @@
-import type { CardAnswer, CardGivenAnswer, CardQuestion, CompilationCardsState } from './types'
+import type { CardAnswer, CardBox, CardGivenAnswer, CardQuestion, CompilationCardsState } from './types'
 
 export const EMPTY = 'lascia_vuoto'
 export const OTHER = 'altra_persona'
 export const BLANK = '____'
 
 // What the USER has put in a question so far; nothing here is an answer until it is confirmed.
-// `fields` holds only what was changed or added in the box of the signer.
-export interface CardDraft { options: string[]; text: string; fields?: Record<string, string> }
+// `fields` holds only what was changed or added in the box of the signer or of their company;
+// `together` the other voices of the same list to confirm, asked only after the backend said so.
+export interface CardDraft { options: string[]; text: string; fields?: Record<string, string>
+  together?: CardBox[]; confirmed?: boolean }
 
 export function initialDraft(question: CardQuestion): CardDraft {
   // Only a text or a date is prefilled: never a person, a choice or a declaration.
@@ -18,6 +20,8 @@ export function initialDraft(question: CardQuestion): CardDraft {
 export function draftOfAnswer({ domanda, risposta, scelta }: CardGivenAnswer): CardDraft | null {
   if (domanda?.tipo === 'persona' && scelta) return {
     options: [scelta.id_opzione ?? OTHER], text: scelta.valore ?? '', fields: scelta.campi ?? {} }
+  // What was corrected stays there, the yes is asked again.
+  if (domanda?.tipo === 'dati' && scelta?.campi) return { options: [], text: '', fields: scelta.campi }
   const typed = domanda?.tipo === 'testo' || domanda?.tipo === 'data'
   return typed && risposta !== 'Lasciato vuoto' ? { options: [], text: risposta } : null
 }
@@ -35,8 +39,11 @@ export function cardAnswer(question: CardQuestion, draft: CardDraft): CardAnswer
     return draft.options[0] === OTHER && name ? { id_domanda: question.id, valore: name, ...fields }
       : { id_domanda: question.id, id_opzione: draft.options[0], ...fields }
   }
-  return question.tipo === 'scelta_multipla' ? { id_domanda: question.id, id_opzioni: draft.options }
-    : { id_domanda: question.id, id_opzione: draft.options[0] }
+  const conferma = draft.confirmed && draft.together ? { conferma: draft.together.map(({ id }) => id) } : {}
+  if (question.tipo === 'scelta_multipla') return { id_domanda: question.id, id_opzioni: draft.options, ...conferma }
+  const fields = question.tipo === 'dati' && draft.options[0] === 'si' && Object.keys(draft.fields ?? {}).length
+    ? { campi: draft.fields } : {}
+  return { id_domanda: question.id, id_opzione: draft.options[0], ...fields, ...conferma }
 }
 
 // A session saved before the cards had optional groups, marked blanks and distinct counters: it

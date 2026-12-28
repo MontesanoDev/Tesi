@@ -1167,8 +1167,9 @@ def refreshed_audit(db, row, state):
     from app.compilation_user_decisions import restore_fields as decided
     from app.compilation_user_extraction import restore_fields
 
+    branches = reconcile_branches({**data, "audit": reused}, layout, row["project_id"], sources)
     return decided(data, place_date.restore_fields(data, restore_fields(data, cards.form_fields(
-        data, reconcile_branches({**data, "audit": reused}, layout, row["project_id"], sources)))))
+        data, branches, layout, row["project_id"], sources))))
 
 
 def _selected(row, state, request, db):

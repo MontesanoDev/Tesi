@@ -36,13 +36,16 @@ class RevisionRequest(StrictModel):
 
 class CardAnswer(StrictModel):
     """One answer of the card: an option (or several), or a value. `lascia_vuoto` is an option
-    of every question. `campi`, only with a person: the data the USER changed or typed."""
+    of every question. `campi`, only with a person or the data of their company: what the USER
+    changed or typed. `conferma`: the other boxes of the same list that are true as well."""
 
     id_domanda: str = Field(min_length=1, max_length=120)
     id_opzione: str | None = Field(default=None, min_length=1, max_length=120)
     id_opzioni: list[str] | None = Field(default=None, min_length=1, max_length=32)
     valore: str | None = Field(default=None, min_length=1, max_length=1500)
     campi: dict[str, Annotated[str, Field(max_length=1500)]] | None = Field(
+        default=None, max_length=60)
+    conferma: list[Annotated[str, Field(min_length=1, max_length=120)]] | None = Field(
         default=None, max_length=60)
 
     @model_validator(mode="after")

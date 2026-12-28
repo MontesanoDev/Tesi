@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
-import { cardsSession, cardsState, DECLARATION, OPTIONAL, question, QUESTIONS, YES_NO } from '../test/cards'
+import { cardsSession, cardsState, COMPANY, DECLARATION, OPTIONAL, question, QUESTIONS, VOICES, YES_NO } from '../test/cards'
 import type { CardAnswer, CardAnswerError, CardGivenAnswer, CompilationSession } from '../types'
 import { CompilationCard } from './CompilationCard'
 
@@ -107,6 +107,68 @@ describe('CompilationCard', () => {
     expect(screen.queryByText('Aurora S.r.l.')).toBeNull()
     fireEvent.click(screen.getByLabelText('Della società'))
     expect(group('In quale forma partecipate?')).toHaveTextContent('Con questa scelta scrivo:DenominazioneAurora S.r.l.visura.txt')
+  })
+
+  it('una voce con casella dice prima del clic che cosa fanno Sì e No, senza preselezionarli', async () => {
+    const { onAnswer } = show(cardsSession(cardsState({ domande: [VOICES[0]] })))
+    const voice = group('Questa voce del modulo vale per voi?')
+    expect(voice).toHaveTextContent('Sì: spunto «Della società» e scrivo:NomeAurora S.r.l.visura.txt')
+    expect(voice).toHaveTextContent('No: non spunto la casella e non scrivo niente.')
+    for (const radio of within(voice).getAllByRole('radio')) expect(radio).not.toBeChecked()
+    fireEvent.click(within(voice).getByLabelText('No'))
+    fireEvent.click(confirm())
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith([{ id_domanda: 'authorization:v0', id_opzione: 'no' }]))
+  })
+
+  it('più Sì nello stesso elenco: avvisa, chiede conferma e non la dà da solo', async () => {
+    const asked = VOICES.map((item, index) => ({ id_domanda: item.id, errore: `C’è un Sì anche per la voce ${1 - index}`,
+      da_confermare: [VOICES[1 - index].casella!] }))
+    const { onAnswer } = show(cardsSession(cardsState({ domande: VOICES })), { saved: false, refused: asked })
+    const [first, second] = screen.getAllByRole('group', { name: 'Questa voce del modulo vale per voi?' }).map((item) => within(item))
+    fireEvent.click(first.getByLabelText('Sì'))
+    fireEvent.click(second.getByLabelText('Sì'))
+    fireEvent.click(confirm())
+    const together = await first.findByRole('checkbox', { name: 'Confermo: vale insieme a «Del marchio»' })
+    expect(together).not.toBeChecked()
+    expect(screen.getByText(/conferma che valgono insieme. Non ho salvato nulla/)).toBeInTheDocument()
+    fireEvent.click(together)
+    fireEvent.click(second.getByRole('checkbox', { name: /«Della società»/ }))
+    fireEvent.click(confirm())
+    await waitFor(() => expect(onAnswer).toHaveBeenLastCalledWith([
+      { id_domanda: 'authorization:v0', id_opzione: 'si', conferma: ['v1.cb'] },
+      { id_domanda: 'authorization:v1', id_opzione: 'si', conferma: ['v0.cb'] }]))
+    // Changing one of the answers takes the confirmation back.
+    await first.findByRole('checkbox', { name: /«Del marchio»/ })
+    fireEvent.click(second.getByLabelText('No'))
+    expect(screen.queryByRole('checkbox', { name: /Confermo/ })).toBeNull()
+  })
+
+  it('i dati della società sono in un riquadro modificabile con la fonte, scritti solo con un Sì', async () => {
+    const { onAnswer } = show(cardsSession(cardsState({ domande: [COMPANY] })))
+    const box = within(group('Dati della società da confermare'))
+    expect(box.getByRole('textbox', { name: /Comune/ })).toHaveValue('Bari')
+    expect(box.getAllByText('visura.txt')).toHaveLength(2)
+    for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked()
+    fireEvent.change(box.getByRole('textbox', { name: /Telefono/ }), { target: { value: '080 7654321' } })
+    expect(box.getByText('modificato da te')).toBeInTheDocument()
+    expect(confirm()).toBeDisabled()  // A correction is not a yes.
+    fireEvent.click(screen.getByLabelText('No'))
+    fireEvent.click(confirm())
+    await waitFor(() => expect(onAnswer).toHaveBeenLastCalledWith([{ id_domanda: 'societa:p3', id_opzione: 'no' }]))
+  })
+
+  it('con il Sì invia solo i valori corretti; riaprendo la risposta il Sì non è già scelto', async () => {
+    const { onAnswer } = show(cardsSession(cardsState({ domande: [], altre: 0, risposte: [{ id: COMPANY.id,
+      etichetta: COMPANY.etichetta, clausola: COMPANY.clausola, argomento: 'societa', risposta: 'Sì', origine: 'scheda',
+      domanda: COMPANY, scelta: { campi: { s2: '080 7654321' } } }] })))
+    fireEvent.click(screen.getByRole('button', { name: /^Modifica/, hidden: true }))
+    const box = within(screen.getByRole('group', { name: 'Dati della società da confermare', hidden: true }))
+    expect(box.getByRole('textbox', { name: /Telefono/, hidden: true })).toHaveValue('080 7654321')
+    for (const radio of screen.getAllByRole('radio', { hidden: true })) expect(radio).not.toBeChecked()
+    fireEvent.click(screen.getByLabelText('Sì'))
+    fireEvent.click(confirm())
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith([
+      { id_domanda: 'societa:p3', id_opzione: 'si', campi: { s2: '080 7654321' } }]))
   })
 
   it('la data è una proposta con la sua etichetta finché non viene cambiata', () => {

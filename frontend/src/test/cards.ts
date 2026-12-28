@@ -32,6 +32,19 @@ export const QUESTIONS: CardQuestion[] = [
     clausola: 'data ____', spazi: [0], proposto: { valore: '15/10/2026', fonte: null, etichetta: 'Proposta: oggi' } }),
 ]
 
+// Two voices of one printed list, each with its own box, and the data of the company of the signer.
+export const VOICES: CardQuestion[] = [['Della società', 'Aurora S.r.l.'], ['Del marchio', 'Aurora Servizi']].map(
+  ([label, value], index) => question({ id: `authorization:v${index}`, tipo: 'si_no', argomento: 'partecipazione',
+    etichetta: 'Questa voce del modulo vale per voi?', clausola: `${label} ${value}`, opzioni: YES_NO,
+    casella: { id: `v${index}.cb`, etichetta: label }, campi: [{ id: `v${index}.ft`, etichetta: 'Nome', valore: value,
+      fonte: { nome: 'visura.txt', citazione: value } }] }))
+
+export const COMPANY: CardQuestion = question({ id: 'societa:p3', tipo: 'dati', argomento: 'societa',
+  etichetta: 'Uso i dati di Aurora S.r.l. per questi campi?', clausola: 'con studio in ____ telefono ____', spazi: [0, 1],
+  opzioni: YES_NO, nota: 'Sono dati della società, non di chi firma. Li scrivo solo dopo il tuo Sì; puoi correggerli prima.',
+  campi: [{ id: 's1', etichetta: 'Comune', valore: 'Bari', fonte: { nome: 'visura.txt', citazione: 'Sede legale: Bari' } },
+    { id: 's2', etichetta: 'Telefono', valore: '080 1234567', fonte: { nome: 'visura.txt', citazione: 'Telefono: 080 1234567' } }] })
+
 export const OPTIONAL: CardQuestion[] = ['Progettazione', 'Direzione lavori'].map((title, index) => question({
   id: `choice:facoltativo_${index}`, tipo: 'scelta_multipla', etichetta: `Quali voci scegli per «${title}»?`,
   clausola: 'di essere inserito nell’elenco per le seguenti categorie:', opzioni: [

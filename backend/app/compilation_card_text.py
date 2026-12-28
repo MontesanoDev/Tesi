@@ -7,7 +7,7 @@ from the kind of datum its slot asks for, a clause from the slots the catalog fo
 import re
 
 BLANK = "____"
-_MARKER = re.compile(r"\[\[([^\]]*)\]\]")
+MARKER = re.compile(r"\[\[([^\]]*)\]\]")
 _PRINTED = re.compile(r"_{3,}|\.{4,}|…{2,}")
 _BOX = re.compile(r"[☐☑☒]")
 _AROUND = re.compile(r"(?:_{2,}|\.{4,}|…{2,})?[ \t]*\0[ \t]*(?:_{2,}|\.{4,}|…{2,})?")
@@ -98,7 +98,7 @@ def clause(marked, candidates, wanted=()):
         slots.append(match[1])
         return "\0"
 
-    text = _MARKER.sub(slot, _BOX.sub(" ", str(marked or "")))
+    text = MARKER.sub(slot, _BOX.sub(" ", str(marked or "")))
     text = _AROUND.sub("\0", text)  # Underscores printed around a slot are that slot.
     blanks, following = [], iter(slots)
     for match in _ANY_BLANK.finditer(text):

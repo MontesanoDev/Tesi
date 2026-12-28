@@ -5,7 +5,8 @@ module. The questions are the ones of `question_pool`: this module only describe
 options, FORM clause, values the answer writes), validates structured answers and hands them to
 the same receipts as a chat reply (`apply_replies`). How they are worded is in
 `compilation_card_text`, the alternatives and the optional boxes in `compilation_card_options`,
-whoever signs in `compilation_card_signer`. The USER answered the very question shown,
+a box asked alone in `compilation_card_voices`, whoever signs in `compilation_card_signer` and the
+data of their company in `compilation_card_company`. The USER answered the very question shown,
 with its clause and its destinations, so no router or reply guard is needed; every write, scope,
 condition and export gate stays the ordinary one. Free text keeps its router and guard.
 """
@@ -22,9 +23,11 @@ from datetime import date
 from fastapi import HTTPException
 from pydantic import Field
 
+from app import compilation_card_company as company
 from app import compilation_card_options as options_of
 from app import compilation_card_signer as signer
 from app import compilation_card_text as wording
+from app import compilation_card_voices as voices
 from app.compilation_card_text import BLANK
 from app.compilation_chat import ClarificationReply
 from app.compilation_session_models import MAX_SLOTS
@@ -193,13 +196,17 @@ def open_questions(data):
     useful = {q["key"] for q in useful_questions(data, pool)}
     authorizations = [q for q in pool if q.get("authorization")]
     keys, lines = {q["key"] for q in pool}, options_of.lines_of_options(data)
+    alone = voices.lines(data)  # All that is open about one of them has one answer.
     asked = [current_identity_scope(data, q) for q in pool
              if (q["key"] in useful or user_topic(data, q)) and not _closed(data, q)
              and not options_of.is_optional(data, q)
              and not options_of.covered(data, q, keys, lines)
-             and not _inside_authorization(data, q, authorizations)]
+             and (_paragraph_of(data, q) in alone
+                  or not _inside_authorization(data, q, authorizations))]
     members = person_groups(data)
-    asked = [{**q, "unlocks": _unlocks(data, q, members)} for q in _split_boxes(data, asked)]
+    asked = [{**q, "unlocks": _unlocks(data, q, members)} for q in _split_boxes(
+        data, voices.join(data, asked))]
+    asked.extend(company.questions(data, asked))
     order = {key: i for i, key in enumerate(_order(asked))}
     return [{**q, "slot": i} for i, q in enumerate(
         sorted(asked, key=lambda q: order[q["key"]]), 1)]
@@ -261,6 +268,11 @@ def _clause(data, q):
     Every empty slot is a `____`, also where the FORM prints only spaces between two labels."""
     if q.get("authorization"):
         return wording.lines(q["question"].split("\n", 1)[1]), []
+    if q.get("societa"):
+        candidates = data["catalog"]["candidates"]
+        places = list(dict.fromkeys(candidates[c]["context_id"] for c in q["field_ids"]))
+        return wording.clause("\n".join(_marked(_paragraphs(data)[p]) for p in places),
+                              candidates, q["field_ids"])
     paragraphs, candidates = _paragraphs(data), data["catalog"].get("candidates") or {}
     if q.get("hold_verification"):
         return ("" if q["condition"] == _hold_clause() else _clean(q["condition"])), []
@@ -306,13 +318,18 @@ def _topic(data, q, known, signers):
         return "dichiarazioni"
     if q["kind"] == "decision":
         return "incarichi"
+    if q.get("societa"):
+        return "societa"
+    if q.get(voices.BOX) and company.asks_form(data, q):
+        return "partecipazione"
     audit = data.get("audit") or {}
     item = audit.get("conditions", {}).get(q.get("condition_id"), {})
     if q["kind"] == "choice":
         capacity = audit["choice_groups"].get(q["choice_group_id"], {}).get(
             "origin") == "FORM_capacity_choice"
         return "partecipazione" if capacity or re.search(
-            r"partecip|operatore|forma|qualit", q["label"], re.I) else "altri"
+            r"partecip|operatore|forma|qualit", q["label"], re.I) or (
+            q.get("selection") == "single" and company.asks_form(data, q)) else "altri"
     if set(q["field_ids"]) <= signers or SIGNER.search(q.get("condition") or ""):
         return "firmatario"
     if item.get("aspect") in {"participation", "legal_type", "representation"}:
@@ -333,7 +350,7 @@ def _declaration(q):
 def _yes_no(q, clause):
     if _declaration(q):
         return wording.DECLARATION
-    if q.get("authorization"):
+    if q.get("authorization") or q.get(voices.BOX):
         return "Questa voce del modulo vale per voi?"
     if q.get("hold_verification"):
         return "Uso questi dati trovati nelle fonti?"
@@ -343,6 +360,8 @@ def _yes_no(q, clause):
 
 
 def _kind(data, q, known):
+    if q.get("societa"):
+        return "dati"
     if q["kind"] == "applicability" or q.get("decision_type") == "attestation":
         return "si_no"
     if q["kind"] == "choice":
@@ -376,7 +395,7 @@ def _written_by(data, q):
 
 
 def _options(data, q, kind, people=None):
-    if kind == "si_no":
+    if kind in {"si_no", "dati"}:
         return [{"id": "si", "etichetta": "Sì"}, {"id": "no", "etichetta": "No"}]
     if kind == "persona":
         return [*(people or {}).get(q["field_ids"][0], []),
@@ -403,6 +422,8 @@ def _label(data, q, kind, clause, known, topic, signers):
     """What is needed, in plain Italian. The label of the FORM is in the clause below it."""
     if kind == "si_no":
         return _yes_no(q, clause)
+    if kind == "dati":
+        return f"Uso i dati di {q['societa']} per questi campi?"
     if kind == "persona":
         return wording.SIGNER
     if q["kind"] == "decision":
@@ -431,6 +452,11 @@ def _note(data, q, kind, indicated, known, people=None):
     if (said := indicated.get(q["key"])) and (
             q["kind"] != "decision" or q.get("decision_type") == "attestation"):
         return f"Nella richiesta hai scritto: «{_clean(said['quote'])[:200]}»."
+    if kind == "dati":
+        return ("Sono dati della società, non di chi firma. Li scrivo solo dopo il tuo Sì; "
+                "puoi correggerli prima.")
+    if voices.left_empty(data, q):
+        return "Non spunto la casella di questa riga: se vale, spuntala tu nella bozza."
     if q.get("decision_type") == "preferences":
         return "Le preferenze finiscono nel report: nel modulo vanno riportate a mano."
     if kind == "persona":
@@ -475,8 +501,8 @@ def describe(data, q, *, known=None, indicated=None, signers=None, people=None):
     kind = _kind(data, q, known)
     clause, about = _clause(data, q)
     destinations = [] if q.get("decision_type") == "preferences" else signer.box(
-        data, signer.group_of(data, q)) if kind == "persona" else [
-        _destination(data, known, cid) for cid in q["field_ids"]]
+        data, signer.group_of(data, q)) if kind == "persona" else company.fields(
+        q) if kind == "dati" else [_destination(data, known, cid) for cid in q["field_ids"]]
     declaration, topic = _declaration(q), _topic(data, q, known, signers)
     proposed = None
     if kind == "data" and known.get(q["field_ids"][0], {}).get("place_date") == "date":
@@ -496,6 +522,8 @@ def describe(data, q, *, known=None, indicated=None, signers=None, people=None):
             "proposto": proposed if proposed and proposed["valore"] else None,
             "dichiarazione": declaration,
             "nota": _note(data, q, kind, indicated or {}, known, people),
+            **({"casella": {"id": q[voices.BOX], "etichetta": q["label"]}}
+               if q.get(voices.BOX) else {}),
             "sblocca": q.get("unlocks", len(q["field_ids"]))}
 
 
@@ -568,6 +596,8 @@ def _answer_text(data, key, a):
 
 def _choice_made(question, a):
     """What the USER chose and typed, to change one thing without answering again from scratch."""
+    if (question or {}).get("tipo") == "dati":  # What was corrected, never the yes itself.
+        return {"campi": (a.get("risposta") or {}).get("campi") or {}}
     if (question or {}).get("tipo") != "persona" or a.get("action") != "VALUE":
         return None
     if a.get("origin") == "scheda":
@@ -626,7 +656,8 @@ def progress(data, questions):
     fields = {f["candidate_id"]: f for f in audit["fields"]}
     total = {c for c in data["writable_ids"] if fields.get(c, {}).get("kind") not in {
         "signature", "decorative"}} | written
-    pending = {c for q in questions for c in q["field_ids"]}
+    pending = {c for q in questions for c in [*q["field_ids"], *filter(
+        None, [q.get(voices.BOX)])]}
     for q in questions:
         if group := signer.group_of(data, q):
             pending |= set(signer.block(data, group))
@@ -636,8 +667,9 @@ def progress(data, questions):
         c for c, v in users.items() if v.get("value") is False} | {
         c for c, f in fields.items()
         if any("condition:" + k in declined for k in f.get("conditions", []))} | {
-        c for k in declined if k.startswith("authorization:")
-        for c in answers[k].get("affected_fields", [])}
+        c for k in declined if k.startswith(("authorization:", company.KEY))
+        for c in answers[k].get("affected_fields", [])} | {
+        answers[k][voices.BOX] for k in declined if answers[k].get(voices.BOX)}
     by_hand = set()
     candidates = data["catalog"]["candidates"]
     for gid, group in options_of.alternatives(data).items():
@@ -930,23 +962,29 @@ def rederive(db, row, state):
         before = _receipts(data)
         data["audit"] = decided(data, place_date.restore_fields(
             data, extraction.restore_fields(data, refreshed_audit(db, row, state))))
+        company.expire(data)
         anchor_initial_receipts(data)
         options_of.settle(data)
         conversation.imply_label_receipts(data)
         conversation.imply_entity_receipts(data)
         conversation.imply_branch_choices(data)
         conversation.imply_option_identity(data)
+        voices.own_answers(data)
         imply_authorized(data)
+        voices.settle(data)
         imply_decided(data)
         same_clause(data)
         if _receipts(data) == before:
             break
 
 
-def form_fields(data, audit):
-    """What the cards add to a derived audit: groups the FORM proves, slots the USER filled."""
-    return signer.restore_fields(data, options_of.complete(data, audit)) if enabled(data) \
-        else audit
+def form_fields(data, audit, layout, project_id, sources):
+    """What the cards add to a derived audit: groups the FORM proves, the data of the company
+    the USER confirmed, slots the USER filled."""
+    if not enabled(data) or audit.get("version") != 12:
+        return audit
+    audit = voices.release(data, options_of.complete(data, audit))
+    return signer.restore_fields(data, company.complete(data, audit, layout, project_id, sources))
 
 
 def _people(db, row, data):
@@ -1009,14 +1047,15 @@ def withdraw(data, key):
             dialogue.get("excluded_fields", {}).pop(current.removeprefix("field:"), None)
     archive(dialogue, key, reason="user_correction", message="Modifica dalla scheda")
     for cid, reason in list(dialogue.get("excluded_fields", {}).items()):
-        if reason.get("key") == key:
+        if reason.get("key") in removed:
             dialogue["excluded_fields"].pop(cid)
     dialogue.get("unaccepted_attempts", {}).pop(key, None)
 
 
-def _invalid(errors):
+def _invalid(errors, confirm=None):
     raise HTTPException(422, {"message": "Alcune risposte vanno corrette. Nulla è stato salvato.",
-                              "risposte": [{"id_domanda": k, "errore": v}
+                              "risposte": [{"id_domanda": k, "errore": v, **(
+                                  {"da_confermare": confirm[k]} if k in (confirm or {}) else {})}
                                            for k, v in errors.items()]})
 
 
@@ -1050,7 +1089,7 @@ def to_reply(data, q, shown, answer, person=None):
             raise ValueError("Scegli una sola opzione")
         if any(options[c].get("disponibile") is False for c in chosen):
             raise ValueError("Opzione non disponibile con la forma di partecipazione indicata")
-        if shown["tipo"] == "si_no":
+        if shown["tipo"] in {"si_no", "dati"}:
             if chosen == ["si"]:
                 return reply("CONDITION_TRUE", YES)
             return reply("REFUSE" if q["kind"] == "decision" else "CONDITION_FALSE", NO)
@@ -1062,7 +1101,7 @@ def to_reply(data, q, shown, answer, person=None):
             return reply("VALUE", labels, value=labels, selected_options=sorted(
                 order.index(c) + 1 for c in chosen))
         value = labels
-    elif shown["tipo"] in {"si_no", "scelta_multipla"} or q["kind"] == "choice":
+    elif shown["tipo"] in {"si_no", "dati", "scelta_multipla"} or q["kind"] == "choice":
         raise ValueError("Scegli una delle opzioni")
     else:
         value = person or answer.valore.strip()
@@ -1108,6 +1147,7 @@ def prepare(db, row, state, submitted):
         people = _people(db, row, data)
         from app.compilation_conversation import targets
 
+        reopened = {q["key"]: q for q in voices.join(data, list(reopened.values()))}
         current = {**reopened, **{q["key"]: q for q in targets(data) if q["key"] in changed},
                    **askable()}
         errors = {k: "Per cambiare questa risposta scrivilo in chat" for k in counts
@@ -1124,33 +1164,71 @@ def prepare(db, row, state, submitted):
             "origin": "scheda", "ambiguity_check": "STRUCTURED_ANSWER", **card}}
         replies.append(reply.model_copy(update={"slot": slot}))
 
+    read = []
     for answer in ordered:
         q, public = current[answer.id_domanda], shown[answer.id_domanda]
         try:
             person, box = None, []
             if public["tipo"] == "persona" and answer.id_opzione != EMPTY:
                 person, box = signer.read(data, signer.group_of(data, q), public, answer)
+            elif public["tipo"] == "dati":
+                box = company.read(q, answer)
             elif answer.campi:
                 raise ValueError("Questa domanda non ha altri campi")
-            reply = to_reply(data, q, public, answer, person)
+            read.append((q, public, answer, to_reply(data, q, public, answer, person), box))
         except ValueError as exc:
             errors[answer.id_domanda] = str(exc)
-            continue
+    if errors:
+        _invalid(errors)
+    together = confirmed_together(data, read)
+    for q, public, answer, reply, box in read:
+        def asked(q, public=public):
+            return q["question"] if q.get("authorization") else \
+                f"{public['etichetta']}\n{public['clausola']}".strip()
+
         if q["kind"] == "choice" and reply.action == "VALUE":
             options_of.before_choice(data, q["choice_group_id"])
-        add(q, public, q["question"] if q.get("authorization") else
-            f"{public['etichetta']}\n{public['clausola']}".strip(), answer, reply,
-            domanda=public, risposta=answer.model_dump(exclude_none=True, exclude={"id_domanda"}))
+        said = {"domanda": public, "risposta": answer.model_dump(
+            exclude_none=True, exclude={"id_domanda"})}
+        if q["key"] in together:
+            said["confermato_con"] = together[q["key"]]
+        if q.get("societa"):
+            said.update(company.receipt(q))
+        if q.get(voices.BOX):
+            said[voices.BOX] = q[voices.BOX]
+        add({**q, "field_ids": q.get("proprie") or q["field_ids"]}, public, asked(q), answer,
+            reply, **said)
+        for other in q.get("altre", []):  # The same line asked twice by the analysis.
+            add(other, public, asked(other), answer, reply, **{signer.WITH: q["key"]})
         names = {c["id"]: c["etichetta"] for c in public["campi"]}
         for cid, value in box:
             add({"key": "field:" + cid, "kind": "value", "field_ids": [cid], "label": names[cid],
                  "condition": "", "context": public["clausola"], "alternatives": []}, public,
-                f"{names[cid]} di chi firma", answer,
+                f"{names[cid]} {'della società' if q.get('societa') else 'di chi firma'}", answer,
                 _reply("VALUE", value, value=value) if value else _reply("SKIP", "Lascia vuoto"),
                 **{signer.WITH: q["key"]})
-    if errors:
-        _invalid(errors)
     return slots, replies, "\n".join(r.user_quote for r in replies)
+
+
+def confirmed_together(data, read):
+    """{question: other boxes} of the same list, which the USER confirmed to be true together.
+
+    Without that confirmation nothing is stored: the FORM may want one of them only."""
+    marks = {}
+    for q, _, _, reply, _ in read:
+        if q.get(voices.BOX) and reply.action == "CONDITION_TRUE":
+            marks[q["key"]] = {q[voices.BOX]}
+        elif q["kind"] == "choice" and reply.action == "VALUE":
+            marks[q["key"]] = {q["field_ids"][i - 1] for i in reply.selected_options}
+    together = voices.to_confirm(data, marks)
+    said = {answer.id_domanda: set(answer.conferma or []) for _, _, answer, _, _ in read}
+    missing = {key: [{"id": c, "etichetta": voices.name(data, c)} for c in others]
+               for key, others in together.items() if not set(others) <= said[key]}
+    if missing:
+        _invalid({key: "Nello stesso elenco c'è un Sì anche per " + ", ".join(
+            f"«{o['etichetta']}»" for o in others) + ". Valgono insieme? Confermalo, oppure "
+            "cambia una delle risposte." for key, others in missing.items()}, missing)
+    return together
 
 
 _REASONS = {

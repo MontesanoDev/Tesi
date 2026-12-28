@@ -37,13 +37,21 @@ la richiesta iniziale e le voci del copione: sono le decisioni dell'utente. Rego
 id_opzioni (lista) per scelta_multipla, valore per testo e data (data come AAAA-MM-GG);
 - domanda di tipo persona: id_opzione della persona indicata, oppure valore con nome e cognome se \
 non è fra le opzioni. Aggiungi campi ({id del campo: valore}) SOLO per i dati che una voce dice;
+- domanda di tipo dati: propone i dati documentati della società per i campi indicati. id_opzione \
+"si" se chi firma agisce per quella società e nessuna voce lo esclude, altrimenti "no". Aggiungi \
+campi SOLO se una voce dice un valore diverso da quello proposto;
+- domanda con «casella»: il sì spunta quella casella e scrive i dati mostrati; rispondi sì solo se \
+la richiesta o una voce dice che quella voce del modulo vale;
 - nella scelta multipla seleziona solo le opzioni che la voce nomina, con la stessa fascia se \
 la fascia fa parte dell'opzione;
 - se la domanda ha un valore «proposto» con la fonte e nessuna voce lo contraddice, conferma quel \
 valore: la richiesta dice di usare i dati documentati;
 - una domanda con facoltativa=true si salta (non metterla fra le risposte) se nessuna voce la decide;
 - se né la richiesta né il copione decidono, id_opzione "lascia_vuoto". Non dedurre, non inventare;
-- non rispondere sì a una dichiarazione che il copione non conferma.
+- non rispondere sì a una dichiarazione che il copione non conferma;
+- se fra le risposte rifiutate c'è «da_confermare», hai detto sì a più voci dello stesso elenco: se \
+il copione dice che valgono insieme aggiungi "conferma": [id da confermare], altrimenti cambia la \
+risposta sbagliata.
 Rispondi in JSON: {"risposte": [{"id_domanda": "...", "id_opzione" oppure "id_opzioni" oppure \
 "valore": ..., "voce": "id della voce, richiesta_iniziale, fonte o nessuna", "motivo": "breve"}]}."""
 
@@ -64,8 +72,11 @@ async def traduci(profilo, copione, richiesta, domande, errori):
 
 def corpo(risposta, tipo):
     chiave = next(k for k in ("id_opzione", "id_opzioni", "valore") if risposta.get(k))
-    campi = {"campi": risposta["campi"]} if tipo == "persona" and risposta.get("campi") else {}
-    return {"id_domanda": risposta["id_domanda"], chiave: risposta[chiave], **campi}
+    con_campi = tipo == "persona" or tipo == "dati" and risposta[chiave] == "si"
+    altro = {"campi": risposta["campi"]} if con_campi and risposta.get("campi") else {}
+    if risposta.get("conferma"):
+        altro["conferma"] = risposta["conferma"]
+    return {"id_domanda": risposta["id_domanda"], chiave: risposta[chiave], **altro}
 
 
 async def esegui(a) -> int:
