@@ -288,7 +288,7 @@ successiva a quella del lavoro.
 | `sezioni-2026-12-14` | 14 dic | Profilo del branch `v5-generico`: scelte e nome del firmatario dal registro, luogo e data, soggetto dalla clausola, regole specifiche rimosse (ADR-17…ADR-21) |
 | `sezioni-2026-12-15` | 15 dic | Profilo del tag `rilascio/v6` (flag `dialogue_coverage_revision`): ADR-22…ADR-27 |
 | `sezioni-2026-12-16` | 16 dic | Profilo attuale (branch `v6`, tag `rilascio/v6.1`, flag `initial_request_revision`): ADR-28 |
-| v7-dialogo | 22 – 26 dic | Stesso motore di v6.0.1; con `MAPI_DIALOGO_A_SCHEDE=1` dialogo a schede, domande riviste il 26 dicembre (ADR-29) |
+| v7-dialogo | 22 – 28 dic | Stesso motore di v6.0.1; con `MAPI_DIALOGO_A_SCHEDE=1` dialogo a schede, domande riviste il 26 dicembre, voci con casella e dati della società il 28 (ADR-29) |
 
 **Tag di rilascio** (rinominati il 15 dicembre, stessi commit): `rilascio/v5-generico` (prima `v5-generico`) e `rilascio/v6` (prima `v6`). I branch `v5-generico` e `v6` restano con il loro nome.
 
@@ -1104,6 +1104,24 @@ Regole generalizzate:
      nominano più società o se due fonti danno valori diversi. Se cambia il firmatario o la forma di
      partecipazione, la conferma decade. Il rifiuto della verifica del soggetto resta nell'audit. La
      conferma si dà solo dalla scheda, non dalla chat.
+- **Misura del 28 dicembre (una run per caso, commit `5e145d6`, 0,27 $ in tutto):**
+
+  | | Minervino acceso | Cesano acceso |
+  |---|---|---|
+  | Precision | 0,955 | 1,000 |
+  | Recall | 0,940 | 1,000 |
+  | F1 | 0,947 | 1,000 |
+  | Errati / indebiti | 3 / 0 | 0 / 0 |
+  | Turni (bozza compresa) | 3 | 2 |
+
+  Cesano ha tutti i 13 valori attesi: nessuno mancante. I 7 in più rispetto al 26 dicembre sono i
+  dati della società (regola 2); l'operatore automatico risponde Sì perché la richiesta dice di
+  usare i dati documentati. A Minervino gli errati sono i tre nomi designati, come prima, e manca la
+  provincia della sede. Una run per caso non misura la variabilità dell'analisi. In queste due run
+  l'analisi ha riconosciuto il gruppo, quindi la regola 1 non è scattata: l'ha verificata una
+  ripetizione senza modello su 13 analisi di Cesano già salvate. È scattata in 9; la bozza ha tutti
+  e 13 i valori in 11 casi, negli altri due mancano luogo e data di nascita del firmatario. Nessun
+  valore fuori da quelli attesi.
 - **Otto test browser fallivano già prima di v7** (al commit `9b775e4`, su desktop e mobile). Non
   riguardano le schede e non sono stati corretti. Causa di ciascuno:
 
