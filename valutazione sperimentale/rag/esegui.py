@@ -95,7 +95,7 @@ def ambiente():
 
 async def indice(profilo):
     import httpx
-    from app.db import init_database
+    from app.db import connection, init_database
     from app.ingestion import CHUNK_OVERLAP, CHUNK_SIZE
     from app.main import app
     from app.retrieval_settings import RetrievalInput, resolve_settings, save_settings
@@ -107,9 +107,14 @@ async def indice(profilo):
     save_settings(RetrievalInput(backend="qdrant", embedding_model="bge-m3"))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://rag",
                                  timeout=None) as api:
-        risposta = await api.post("/api/projects", json={"title": "rag-v1", "description": ""})
+        risposta = await api.post("/api/projects", json={
+            "title": "rag-v1", "description": "Corpus della valutazione della chat"})
         risposta.raise_for_status()
         progetto = risposta.json()["id"]
+        # L'app aggiunge a ogni progetto un documento con titolo e descrizione: non è nel corpus.
+        with connection() as db:
+            db.execute("DELETE FROM document_chunks WHERE file_id IN "
+                       "(SELECT id FROM project_files WHERE kind='artifact')")
         for file in sorted((SET / "corpus").iterdir()):
             globale = file.name in AZIENDA
             tipo = "text/markdown" if file.suffix == ".md" else "application/pdf"
@@ -125,6 +130,8 @@ async def indice(profilo):
     per_file = {}
     for f in frammenti:
         per_file[f["source_name"]] = per_file.get(f["source_name"], 0) + 1
+    if sorted(per_file) != sorted(f.name for f in (SET / "corpus").iterdir()):
+        raise SystemExit(f"L'indice non coincide con il corpus: {sorted(per_file)}")
     riferimenti = {}
     for d in domande():
         riferimenti[d["id"]] = []
