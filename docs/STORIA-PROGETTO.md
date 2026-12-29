@@ -83,7 +83,10 @@ categoria.
    i due contesti fino alla risposta.
 3. Il recupero usa FTS5, che funziona subito, oppure Qdrant con un modello di embedding
    (BGE-M3 su Ollama di default dal 1° ottobre). Qdrant può girare locale o remoto. Entrambi
-   passano dall'interfaccia comune dei retriever LangChain. I risultati di più query vengono
+   passano dall'interfaccia comune dei retriever LangChain. Dal 29 dicembre (branch
+   `valutazione-rag`) c'è anche la ricerca ibrida: unisce le due classifiche con la Reciprocal Rank
+   Fusion (k = 60, senza pesi) e si sceglie con `MAPI_RICERCA=bm25|denso|ibrido`; senza la variabile
+   vale l'impostazione dell'app, come prima. I risultati di più query vengono
    fusi e ampliati con i frammenti vicini, filtrati per progetto, ruolo e ambito, e riletti dalla
    fonte corrente.
 4. La risposta deve citare le evidenze. Il backend controlla gli identificativi delle citazioni e
@@ -272,6 +275,7 @@ successiva a quella del lavoro.
 | 18 dic | Tag `v6-finale` su `rilascio/v6.1` (a2cfb39); misura finale sul set di test di enti terzi: 40 run di v6-finale e v4, destinazioni `not_scored` escluse dal valutatore (sezione 6.6) |
 | 22 dic | Branch `v7-dialogo` da v6.0.1, dopo la misura finale: domande in una scheda strutturata dietro un flag (ADR-30) |
 | 28 dic | `v7-dialogo` unito in `v6` (tag `v7`), schede accese di default |
+| 29 dic | Branch `valutazione-rag`: ricerca ibrida (RRF) e prima valutazione della chat RAG (sezione 6.7) |
 
 ### 4.2 Versioni del motore di compilazione
 
@@ -1357,6 +1361,34 @@ Sintesi:
    differenza +0,356 (IC +0,293 … +0,415). La voce è servita in 2 run su 5 di v6-finale; nelle
    altre il sistema non ha chiesto conferme. La misura principale non cambia.
 
+### 6.7 Valutazione della chat RAG (29 dicembre 2026)
+
+- **Domanda:** quale ricerca trova meglio i passaggi giusti, tra parole chiave (BM25 su FTS5), densa
+  (BGE-M3 su Qdrant) e ibrida (RRF).
+- **Set:** `rag-v1`, congelato il 18 dicembre: 39 domande (26 esatte, 6 descrittive, 3 multi-fonte, 4
+  senza risposta) su 8 documenti. Set, regole, motore e misure erano fissati prima delle run
+  (branch `valutazione-rag`, commit `b6f0ed1`); un solo giro, 0,64 $.
+- **Risposte:** endpoint di produzione, con gli stessi piani del router per le tre configurazioni.
+
+| Configurazione | recall@1 | recall@3 | recall@5 | recall@10 | MRR |
+|---|---:|---:|---:|---:|---:|
+| BM25 | 0,571 | 0,743 | 0,800 | 0,829 | 0,661 |
+| Denso | 0,429 | 0,571 | 0,600 | 0,629 | 0,512 |
+| Ibrido | 0,514 | 0,686 | 0,714 | 0,771 | 0,611 |
+
+1. L'ibrido non migliora il BM25: differenza di MRR −0,051, IC 95% da −0,162 a +0,052. Nessuna misura
+   esclude lo zero.
+2. Il BM25 va meglio sulle domande esatte (MRR 0,766), il denso sulle descrittive (0,667), che però
+   sono 6. Il set favorisce il BM25, come dichiarato nel suo LEGGIMI.
+3. Alle 4 domande senza risposta il sistema dichiara sempre che il dato manca, 12 risposte su 12.
+4. RAGAS (giudice DeepSeek, misura secondaria) dà valori vicini: faithfulness 0,932, 0,926 e 0,951.
+5. **Analisi post-hoc, separata.** Il rinvio dei frammenti adiacenti, passo dell'app comune alle tre
+   configurazioni, toglie dai primi dieci 6 domande al denso, 5 all'ibrido e 1 al BM25. Senza quel
+   passo l'ibrido ha recall@10 0,914 contro 0,857, con IC che tocca lo zero: la conclusione non cambia.
+
+La ricerca predefinita resta quella di prima. Rapporto e tabelle, anche in LaTeX, in
+`valutazione sperimentale/rag/`; domande, top-10 e risposte nell'archivio privato.
+
 ---
 
 ## 7. Limiti noti e lavori futuri
@@ -1365,8 +1397,8 @@ Sintesi:
    KB reali servirebbe una selezione delle fonti, da valutare con lo stesso protocollo.
 2. **RAG non valutato nella compilazione.**
    - Il RAG c'è nella chat, ma la compilazione non lo usa.
-   - Non esiste una valutazione del recupero: precision e recall dei frammenti, confronto FTS5
-     contro Qdrant.
+   - Il recupero della chat è stato valutato una volta sola, su 39 domande e 8 documenti (sezione
+     6.7). Restano da provare corpus più grandi e più domande descrittive e multi-fonte.
 3. **Moduli con caselle disegnate come testo, simboli o immagini:** non compilabili (ADR-11).
    Niente OCR; intestazioni e piè di pagina non letti.
 4. **Generalizzazione a moduli nuovi.**

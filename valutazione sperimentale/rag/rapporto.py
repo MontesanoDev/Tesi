@@ -30,13 +30,16 @@ def num(x, segno=False):
 
 
 def tabella(titolo, etichetta, testa, corpo):
+    # Le prime colonne di testo a sinistra, i numeri a destra.
+    testo = 2 if testa[1] in {"Configurazione", "Confronto con"} else 1
+    destra = len(testa) - testo
     md = [f"**{titolo}**", "", "| " + " | ".join(testa) + " |",
-          "|" + "|".join(["---"] + ["---:"] * (len(testa) - 1)) + "|",
+          "|" + "|".join(["---"] * testo + ["---:"] * destra) + "|",
           *("| " + " | ".join(r) + " |" for r in corpo), ""]
     def pulisci(t):
         return t.replace("%", r"\%").replace("_", r"\_").replace("**", "")
     tex = [r"\begin{table}[htbp]", r"  \centering", f"  \\caption{{{pulisci(titolo)}}}",
-           f"  \\label{{tab:{etichetta}}}", f"  \\begin{{tabular}}{{l{'r' * (len(testa) - 1)}}}",
+           f"  \\label{{tab:{etichetta}}}", f"  \\begin{{tabular}}{{{'l' * testo}{'r' * destra}}}",
            r"    \toprule", "    " + " & ".join(map(pulisci, testa)) + r" \\", r"    \midrule",
            *("    " + " & ".join(map(pulisci, r)) + r" \\" for r in corpo),
            r"    \bottomrule", r"  \end{tabular}", r"\end{table}", ""]

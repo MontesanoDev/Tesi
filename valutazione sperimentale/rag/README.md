@@ -44,5 +44,6 @@ Il LEGGIMI lascia aperti alcuni dettagli. Sono stati decisi qui, prima di vedere
 
     RAG_APP=<repository con la chiave> python esegui.py indice|piani|ricerca|risposte|giudice
     python rapporto.py <cartella delle uscite>
+    python sensibilita.py      # analisi post-hoc, aggiunta dopo la misura
 
 Le fasi girano una alla volta e riprendono da dove erano rimaste. Il budget è 2 $.
