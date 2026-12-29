@@ -29,16 +29,17 @@ def num(x, segno=False):
     return "n.d." if x != x else f"{x:{'+' if segno else ''}.3f}".replace(".", ",")
 
 
-def tabella(titolo, etichetta, testa, corpo):
+def tabella(titolo, etichetta, testa, corpo, testo=None):
     # Le prime colonne di testo a sinistra, i numeri a destra.
-    testo = 2 if testa[1] in {"Configurazione", "Confronto con"} else 1
+    testo = testo or (2 if testa[1] in {"Configurazione", "Confronto con"} else 1)
     destra = len(testa) - testo
     md = [f"**{titolo}**", "", "| " + " | ".join(testa) + " |",
           "|" + "|".join(["---"] * testo + ["---:"] * destra) + "|",
           *("| " + " | ".join(r) + " |" for r in corpo), ""]
     def pulisci(t):
         return t.replace("%", r"\%").replace("_", r"\_").replace("**", "")
-    tex = [r"\begin{table}[htbp]", r"  \centering", f"  \\caption{{{pulisci(titolo)}}}",
+    stretta = [r"  \small\setlength{\tabcolsep}{4pt}"] if len(testa) > 7 else []
+    tex = [r"\begin{table}[htbp]", r"  \centering", *stretta, f"  \\caption{{{pulisci(titolo)}}}",
            f"  \\label{{tab:{etichetta}}}", f"  \\begin{{tabular}}{{{'l' * testo}{'r' * destra}}}",
            r"    \toprule", "    " + " & ".join(map(pulisci, testa)) + r" \\", r"    \midrule",
            *("    " + " & ".join(map(pulisci, r)) + r" \\" for r in corpo),

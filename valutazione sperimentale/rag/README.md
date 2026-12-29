@@ -47,3 +47,32 @@ Il LEGGIMI lascia aperti alcuni dettagli. Sono stati decisi qui, prima di vedere
     python sensibilita.py      # analisi post-hoc, aggiunta dopo la misura
 
 Le fasi girano una alla volta e riprendono da dove erano rimaste. Il budget è 2 $.
+
+## Esperimento aggiuntivo: domande naturali (rag-v2-naturali)
+
+**Deciso dopo aver visto i risultati di rag-v1.** La misura su rag-v1 resta la principale. Le domande
+v1 riprendono i termini dei documenti e favoriscono il BM25; qui le stesse 35 domande con risposta
+sono riscritte come le farebbe un utente. Tipo, risposta attesa e passaggi sono gli stessi (il codice
+lo controlla), come indice, motori, etichette di rilevanza e misure. Solo ricerca: nessuna risposta
+generata, nessun RAGAS. Le scelte qui sotto sono state fissate prima delle run.
+
+- **Senza riscrittura.** La domanda va al motore così com'è: top-10. È ciò che misurava rag-v1.
+- **Con riscrittura, il percorso dell'app.** Il router scrive le ricerche, una volta per domanda e
+  uguali per i tre motori; quattro frammenti in tutto, poi i vicini fino a otto, nell'ordine in cui
+  arrivano al modello. La lista ha quindi al massimo otto frammenti, e recall@10 conta quelli. Se il
+  router risponde senza cercare nelle fonti, la domanda non è recuperata.
+- **Controllo.** I due percorsi cambiano anche per profondità e vicini, non solo per la riscrittura.
+  Il controllo usa le ricerche del router con dieci frammenti ciascuna, unite come fa l'app fino a
+  dieci, senza vicini: contro la domanda originale isola l'effetto della riscrittura.
+- **Risultati v1.** Si rifanno e si confrontano con quelli salvati: se una sola classifica non
+  coincide, l'esperimento si ferma.
+- **Differenze.** Bootstrap appaiato per domanda, come sopra: v2 meno v1 per motore, ogni coppia di
+  motori sulle v2, denso meno BM25 sulle v1. Sono molti intervalli e non c'è una correzione per i
+  confronti multipli.
+- **Secondaria.** Le stesse tabelle senza il passo che manda in coda i frammenti vicini a uno già
+  scelto.
+- **Cinque domande in cui il BM25 perde di più.** Calo di 1/posizione da v1 a v2 senza riscrittura; a
+  parità, il calo con la riscrittura, poi l'ordine del set.
+- **Budget** 0,50 $: si paga solo il router sulle 35 domande v2.
+
+      RAG_APP=<repository con i dati> python naturali.py piani|ricerca|tabelle
