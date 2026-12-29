@@ -1,5 +1,6 @@
-"""Both search engines expose LangChain's Retriever -> list[Document] contract."""
+"""Every search engine exposes LangChain's Retriever -> list[Document] contract."""
 
+import os
 from itertools import zip_longest
 from typing import Literal
 
@@ -26,6 +27,8 @@ from app.retrieval_settings import (
 from app.vector_retrieval import run_vector_search
 
 RRF_K = 60
+Mode = Literal["bm25", "denso", "ibrido"]
+MODE_VARIABLE = "MAPI_RICERCA"
 
 
 def reciprocal_rank_fusion(rankings: list[list[dict]], k: int = RRF_K) -> list[dict]:
@@ -71,7 +74,7 @@ def expand_evidence_context(
 
 class ProjectRetriever(BaseRetriever):
     project_id: str
-    limit: int = Field(default=4, ge=1, le=8)
+    limit: int = Field(default=4, ge=1, le=10)
     include_neighbors: bool = False
     target: Literal["source", "form"] = "source"
     form_id: int | None = Field(default=None, gt=0)
@@ -155,19 +158,27 @@ def build_retriever(
     target: Literal["source", "form"] = "source",
     form_id: int | None = None,
     document_id: int | None = None,
+    mode: Mode | None = None,
 ) -> BaseRetriever:
+    """`mode`, or MAPI_RICERCA for the whole server: bm25, denso or ibrido. Without either, the
+    engine is the one saved in the settings of the app, as before."""
+    mode = mode or os.environ.get(MODE_VARIABLE) or None
+    if mode not in {None, "bm25", "denso", "ibrido"}:
+        raise RetrievalError(f"{MODE_VARIABLE} ammette bm25, denso o ibrido")
     options = dict(
         project_id=project_id, limit=limit, include_neighbors=include_neighbors,
         target=target, form_id=form_id, document_id=document_id,
     )
     # FTS5 remains usable even if an old embedding credential cannot be decrypted.
-    if public_settings()["backend"] == "fts5":
+    if mode == "bm25" or mode is None and public_settings()["backend"] == "fts5":
         return FTS5Retriever(**options)
     try:
         settings = resolve_settings()
     except ProfileError as exc:
         raise RetrievalError(str(exc)) from None
-    if settings.backend == "fts5":
+    if mode == "ibrido":
+        return HybridRetriever(settings=settings, **options)
+    if mode is None and settings.backend == "fts5":
         return FTS5Retriever(**options)
     return QdrantEvidenceRetriever(settings=settings, **options)
 
@@ -181,6 +192,7 @@ def search_project_evidence(
     target: Literal["source", "form"] = "source",
     form_id: int | None = None,
     document_id: int | None = None,
+    mode: Mode | None = None,
 ) -> list[dict] | None:
     if get_project(project_id) is None:
         return None
@@ -188,6 +200,6 @@ def search_project_evidence(
         return []
     documents = build_retriever(
         project_id, limit, include_neighbors, target=target, form_id=form_id,
-        document_id=document_id,
+        document_id=document_id, mode=mode,
     ).invoke(query)
     return [document_evidence(document) for document in documents]

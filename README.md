@@ -61,6 +61,8 @@ Tutto si configura dall'interfaccia, in **Impostazioni generali**; il file `.env
   un modello di embedding: Ollama (`ollama pull bge-m3`), OpenAI, Mistral o un servizio
   compatibile. Le impostazioni si salvano automaticamente; cambiare modello di embedding richiede
   un nuovo indice.
+  `MAPI_RICERCA=bm25|denso|ibrido ./start.sh` impone un metodo per tutto il server: parole chiave,
+  semantica o le due unite con la Reciprocal Rank Fusion. Senza la variabile vale l'impostazione.
 - **Dati.** Database, file caricati e conoscenza aziendale sono in `backend/data/`, esclusa da
   Git. I percorsi si cambiano con `MAPI_DB_PATH`, `MAPI_STORAGE_PATH` e `MAPI_KNOWLEDGE_PATH`. Per
   recuperare le chiavi da un backup serve anche il file `.ai-key` accanto al database.
