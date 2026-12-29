@@ -275,7 +275,7 @@ successiva a quella del lavoro.
 | 18 dic | Tag `v6-finale` su `rilascio/v6.1` (a2cfb39); misura finale sul set di test di enti terzi: 40 run di v6-finale e v4, destinazioni `not_scored` escluse dal valutatore (sezione 6.6) |
 | 22 dic | Branch `v7-dialogo` da v6.0.1, dopo la misura finale: domande in una scheda strutturata dietro un flag (ADR-30) |
 | 28 dic | `v7-dialogo` unito in `v6` (tag `v7`), schede accese di default |
-| 29 dic | Branch `valutazione-rag`: ricerca ibrida (RRF) e prima valutazione della chat RAG (sezione 6.7) |
+| 29 dic | Branch `valutazione-rag`: ricerca ibrida (RRF) e prima valutazione della chat RAG (sezione 6.7); poi l'esperimento aggiuntivo con domande naturali (sezione 6.8) |
 
 ### 4.2 Versioni del motore di compilazione
 
@@ -1389,6 +1389,35 @@ Sintesi:
 La ricerca predefinita resta quella di prima. Rapporto e tabelle, anche in LaTeX, in
 `valutazione sperimentale/rag/`; domande, top-10 e risposte nell'archivio privato.
 
+### 6.8 Esperimento aggiuntivo: domande naturali (29 dicembre 2026)
+
+- **Successivo alla misura 6.7, di cui conosceva i risultati.** La 6.7 resta la principale e non è
+  stata modificata.
+- **Domanda:** il vantaggio del BM25 dipende dalle parole delle domande v1, scritte leggendo i
+  documenti?
+- **Set:** `rag-v2-naturali`, le stesse 35 domande con risposta riscritte come le farebbe un utente.
+  Stessi passaggi, indice, motori ed etichette. Solo ricerca, un giro, 0,006 $. Protocollo e codice a
+  commit prima delle run (`ac3cbd9`).
+- **Due percorsi:** la domanda al motore com'è, che è ciò che misurava la 6.7, e il percorso dell'app,
+  con le ricerche scritte dal router.
+
+| MRR | v1 senza riscrittura | v2 senza riscrittura | v1 con riscrittura | v2 con riscrittura |
+|---|---:|---:|---:|---:|
+| BM25 | 0,661 | 0,213 | 0,592 | 0,385 |
+| Denso | 0,512 | 0,375 | 0,547 | 0,420 |
+| Ibrido | 0,611 | 0,319 | 0,590 | 0,425 |
+
+1. Con le domande naturali, senza riscrittura, il BM25 perde 0,448 di MRR (IC 95% da −0,588 a −0,301)
+   e l'ordine si rovescia: denso meno BM25 +0,162 (IC da +0,033 a +0,294).
+2. Nel percorso dell'app nessuna differenza tra motori sulle v2 esclude lo zero.
+3. In quel percorso recall@10 sta tra 0,600 e 0,657. Tre domande naturali su 35 ricevono una risposta
+   diretta dal router, senza ricerca nelle fonti: difetto annotato, non corretto.
+4. Limiti: le domande sono state scritte da un assistente AI e riviste dal candidato, sono 35, e gli
+   intervalli non sono corretti per i confronti multipli.
+
+App, motori e domande non sono stati cambiati in base ai risultati. Dettagli nella sezione separata di
+`valutazione sperimentale/rag/REPORT.md`.
+
 ---
 
 ## 7. Limiti noti e lavori futuri
@@ -1399,6 +1428,8 @@ La ricerca predefinita resta quella di prima. Rapporto e tabelle, anche in LaTeX
    - Il RAG c'è nella chat, ma la compilazione non lo usa.
    - Il recupero della chat è stato valutato una volta sola, su 39 domande e 8 documenti (sezione
      6.7). Restano da provare corpus più grandi e più domande descrittive e multi-fonte.
+   - Con domande scritte in modo naturale il recupero è debole con ogni motore (sezione 6.8): servono
+     domande raccolte da utenti veri prima di scegliere un motore.
 3. **Moduli con caselle disegnate come testo, simboli o immagini:** non compilabili (ADR-11).
    Niente OCR; intestazioni e piè di pagina non letti.
 4. **Generalizzazione a moduli nuovi.**
