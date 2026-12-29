@@ -128,6 +128,10 @@ def _build_fts_query(query: str) -> str:
 
 
 def _rerank_evidence(query: str, candidates: list[dict], limit: int) -> list[dict]:
+    return select_anchors(_rank_evidence(query, candidates), limit)
+
+
+def _rank_evidence(query: str, candidates: list[dict]) -> list[dict]:
     query_tokens = _normalized_tokens(query)
     search_tokens = _meaningful_search_tokens(query)
     temporal_query = bool(query_tokens & TEMPORAL_QUERY_TERMS)
@@ -149,7 +153,12 @@ def _rerank_evidence(query: str, candidates: list[dict], limit: int) -> list[dic
                 relevance += 3.0
         candidate["relevance"] = round(relevance, 6)
     candidates.sort(key=lambda item: item["relevance"], reverse=True)
+    return candidates
 
+
+def select_anchors(candidates: list[dict], limit: int) -> list[dict]:
+    """The best `limit` of a ranking; a neighbor of a chosen chunk repeats its text, so it only
+    fills the places left. The same last step for every search engine."""
     selected: list[dict] = []
     deferred: list[dict] = []
     for candidate in candidates:
@@ -1188,6 +1197,30 @@ def search_project_evidence(
     form_id: int | None = None,
     document_id: int | None = None,
 ) -> list[dict] | None:
+    candidates = rank_project_evidence(
+        project_id, query, limit, target=target, form_id=form_id, document_id=document_id,
+    )
+    if candidates is None:
+        return None
+    anchors = select_anchors(candidates, limit)
+    if include_neighbors:
+        return _expand_neighbor_evidence(
+            project_id, anchors, max_results=limit * 2, target=target, form_id=form_id,
+            document_id=document_id,
+        )
+    return anchors
+
+
+def rank_project_evidence(
+    project_id: str,
+    query: str,
+    limit: int = 4,
+    *,
+    target: str = "source",
+    form_id: int | None = None,
+    document_id: int | None = None,
+) -> list[dict] | None:
+    """Every lexical candidate, best first, before the choice of `limit` anchors."""
     evidence_filter = project_evidence_filter(target)
     fts_query = _build_fts_query(query)
     with connection() as db:
@@ -1245,13 +1278,7 @@ def search_project_evidence(
             (fts_query, max(limit * 6, 24)),
         ) if target == "source" and document_id is None else []
         candidates = project_candidates + global_candidates
-    anchors = _rerank_evidence(query, candidates, limit)
-    if include_neighbors:
-        return _expand_neighbor_evidence(
-            project_id, anchors, max_results=limit * 2, target=target, form_id=form_id,
-            document_id=document_id,
-        )
-    return anchors
+    return _rank_evidence(query, candidates)
 
 
 def get_document_review(project_id: str) -> dict | None:

@@ -20,7 +20,12 @@ from langchain_qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient, models
 
 from app.db import connection, get_db_path
-from app.repository import PROJECT_EVIDENCE_FILTER, _expand_neighbor_evidence, _neighbor_excerpt
+from app.repository import (
+    PROJECT_EVIDENCE_FILTER,
+    _expand_neighbor_evidence,
+    _neighbor_excerpt,
+    select_anchors,
+)
 from app.retrieval_documents import evidence_document
 from app.retrieval_embeddings import source_embeddings
 from app.retrieval_settings import RETRIEVAL_LOCK, RetrievalError, RetrievalSettings
@@ -199,7 +204,9 @@ def run_vector_search(
     target: str = "source",
     form_id: int | None = None,
     document_id: int | None = None,
+    ranking: bool = False,
 ) -> list[Document] | dict:
+    """`ranking`: every valid hit, best first, before the choice of `limit` anchors."""
     if target not in {"source", "form"}:
         raise ValueError("Target del retrieval non valido")
     with RETRIEVAL_LOCK, source_embeddings(settings) as embedder:
@@ -236,7 +243,7 @@ def run_vector_search(
             )
         # Reload after the network calls: old/deleted/differently scoped evidence is unusable.
         fresh = {c["chunk_id"]: c for c in corpus()}
-        anchors, deferred = [], []
+        ranked = []
         for document, score in hits:
             payload = document.metadata
             chunk = fresh.get(payload.get("chunk_id"))
@@ -252,15 +259,10 @@ def run_vector_search(
                 continue
             item = dict(chunk)
             item.update(excerpt=_neighbor_excerpt(chunk["content"], 0), relevance=score)
-            adjacent = any(
-                c["file_id"] == item["file_id"] and abs(c["chunk_index"] - item["chunk_index"]) <= 1
-                for c in anchors
-            )
-            if adjacent:
-                deferred.append(item)
-            elif len(anchors) < limit:
-                anchors.append(item)
-        anchors.extend(deferred[: max(0, limit - len(anchors))])
+            ranked.append(item)
+        if ranking:
+            return [evidence_document(item) for item in ranked]
+        anchors = select_anchors(ranked, limit)
         if include_neighbors:
             anchors = _expand_neighbor_evidence(
                 project_id, anchors, max_results=limit * 2, target=target, form_id=form_id,

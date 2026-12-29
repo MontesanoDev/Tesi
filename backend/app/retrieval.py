@@ -9,7 +9,12 @@ from langchain_core.retrievers import BaseRetriever
 from pydantic import Field
 
 from app.ai_profiles import ProfileError
-from app.repository import _expand_neighbor_evidence, get_project
+from app.repository import (
+    _expand_neighbor_evidence,
+    get_project,
+    rank_project_evidence,
+    select_anchors,
+)
 from app.repository import search_project_evidence as search_lexical_evidence
 from app.retrieval_documents import document_evidence, evidence_document
 from app.retrieval_settings import (
@@ -19,6 +24,22 @@ from app.retrieval_settings import (
     resolve_settings,
 )
 from app.vector_retrieval import run_vector_search
+
+RRF_K = 60
+
+
+def reciprocal_rank_fusion(rankings: list[list[dict]], k: int = RRF_K) -> list[dict]:
+    """One ranking from several: a chunk scores 1 / (k + position) in each that holds it, with
+    positions from 1 and no weights. Only positions count, so BM25 and cosine scores, which have
+    different scales, never mix. Ties keep the better position, then the order of the rankings."""
+    scores, items = {}, {}
+    for row in zip_longest(*(enumerate(ranking, 1) for ranking in rankings)):
+        for position, item in filter(None, row):
+            chunk = item["chunk_id"]
+            scores[chunk] = scores.get(chunk, 0.0) + 1 / (k + position)
+            items.setdefault(chunk, item)
+    order = sorted(items, key=scores.get, reverse=True)
+    return [{**items[chunk], "relevance": scores[chunk]} for chunk in order]
 
 
 def merge_evidence_results(groups: list[list[dict]], limit: int = 8) -> list[dict]:
@@ -97,6 +118,33 @@ class QdrantEvidenceRetriever(ProjectRetriever):
             form_id=self.form_id,
             document_id=self.document_id,
         )
+
+
+class HybridRetriever(QdrantEvidenceRetriever):
+    """FTS5 and Qdrant on the same query, merged by position (RRF). Each engine gives all the
+    candidates it already considers for `limit`; the anchors are then chosen as in either."""
+
+    def _get_relevant_documents(
+        self,
+        query: str,
+        *,
+        run_manager: CallbackManagerForRetrieverRun,
+    ) -> list[Document]:
+        if not query.strip() or get_project(self.project_id) is None:
+            return []
+        scope = dict(target=self.target, form_id=self.form_id, document_id=self.document_id)
+        lexical = rank_project_evidence(self.project_id, query, self.limit, **scope) or []
+        dense = run_vector_search(
+            self.settings, self.project_id, query, self.limit, ranking=True, **scope,
+        )
+        anchors = select_anchors(
+            reciprocal_rank_fusion([lexical, [document_evidence(d) for d in dense]]), self.limit,
+        )
+        if self.include_neighbors:
+            anchors = expand_evidence_context(
+                self.project_id, anchors, max_results=self.limit * 2, **scope,
+            )
+        return [evidence_document(item) for item in anchors]
 
 
 def build_retriever(
