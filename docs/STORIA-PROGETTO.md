@@ -270,6 +270,8 @@ successiva a quella del lavoro.
 | 16 dic | Run di sviluppo v4/v6 (60 run); v6.1 (tag `rilascio/v6.1`): una decisione della richiesta iniziale non si chiede di nuovo (ADR-28) |
 | 17 dic | Gold CRAA V1.2; diagnosi sui dati salvati delle run v6.1; v6.2 (tag `rilascio/v6.2`): ricevute implicate conservate e calcolate dall'apertura, prova della citazione verificata, intestazione del modulo (ADR-29); regola di scelta di v6-finale |
 | 18 dic | Tag `v6-finale` su `rilascio/v6.1` (a2cfb39); misura finale sul set di test di enti terzi: 40 run di v6-finale e v4, destinazioni `not_scored` escluse dal valutatore (sezione 6.6) |
+| 22 dic | Branch `v7-dialogo` da v6.0.1, dopo la misura finale: domande in una scheda strutturata dietro un flag (ADR-30) |
+| 28 dic | `v7-dialogo` unito in `v6` (tag `v7`), schede accese di default |
 
 ### 4.2 Versioni del motore di compilazione
 
@@ -290,6 +292,8 @@ successiva a quella del lavoro.
 | `sezioni-2026-12-15` | 15 dic | Profilo del tag `rilascio/v6` (flag `dialogue_coverage_revision`): ADR-22…ADR-27 |
 | `sezioni-2026-12-16` | 16 dic | Profilo del tag `rilascio/v6.1` (flag `initial_request_revision`): ADR-28 |
 | `sezioni-2026-12-17` | 17 dic | Profilo attuale (branch `v6`, tag `rilascio/v6.2`, flag `receipt_followup_revision`): ADR-29 |
+| v7-dialogo | 22 – 28 dic | Stesso motore di v6.0.1; con `MAPI_DIALOGO_A_SCHEDE=1` dialogo a schede, domande riviste il 26 dicembre, voci con casella e dati della società il 28 (ADR-30) |
+| Tag `v7` | 28 dic | `v7-dialogo` unito in `v6`: profilo `sezioni-2026-12-17` e dialogo a schede acceso di default (ADR-30) |
 
 **Tag di rilascio** (rinominati il 15 dicembre, stessi commit): `rilascio/v5-generico` (prima `v5-generico`) e `rilascio/v6` (prima `v6`). I branch `v5-generico` e `v6` restano con il loro nome.
 
@@ -1033,6 +1037,159 @@ Regole generalizzate:
   (presentarla come risolta dalla risposta) non è applicata: nasce da una sola run e l'effetto
   dipende dal giudizio del modello.
 - **Stato:** in vigore dal profilo `sezioni-2026-12-17`.
+
+### ADR-30. Dialogo a schede
+
+- **Data:** 22 dicembre 2026. Versione successiva alla misura: i risultati della tesi restano
+  riferiti a `v6-finale`.
+- **Contesto:** nelle 30 run di sviluppo salvate un turno costa in media 3,0 chiamate al modello e
+  5,9 s, e 0,7 risposte valide per compilazione vengono rifiutate. Quasi tutte (16 su 22) sono
+  autorizzazioni impossibili da dare: la domanda viene accorciata per l'utente e poi confrontata
+  con quella intera. Tabella e cause in `docs/DIAGNOSI-DIALOGO-V7.md`.
+- **Decisione:**
+  - una sessione nuova riceve `dialogo_a_schede`; con `MAPI_DIALOGO_A_SCHEDE=0` il dialogo è
+    quello di v6, e le sessioni esistenti non cambiano. Fino al 28 dicembre era il contrario:
+    acceso solo con `MAPI_DIALOGO_A_SCHEDE=1`;
+  - le domande aperte sono dati (`global_compilation.schede`): tipo, etichetta, opzioni con id,
+    clausola intera, campi sbloccati, valore proposto con la fonte; al massimo cinque per volta,
+    prima quelle che sbloccano più campi;
+  - `POST …/risposte` accetta più risposte in un invio e le controlla senza modello (id, opzione,
+    formato); se una non va, nulla si salva e l'errore torna accanto alla sua domanda. Le ricevute
+    sono le stesse della chat, con prova `STRUCTURED_ANSWER`;
+  - le domande rimaste si ricalcolano una volta sola; una domanda decisa torna solo se l'utente
+    la riapre, e «Lascia vuoto» è una decisione;
+  - una dichiarazione mostra la clausola intera, non è mai preselezionata e non c'è un «accetta
+    tutto»; il testo libero passa ancora dal router e dalla guardia;
+  - `POST …/bozza` esporta in ogni momento, sempre come bozza.
+- **Difetti della v6 trovati, corretti solo a flag acceso.** Restano in `v6-finale`, in v6.0.1 e a
+  flag spento, dove il comportamento non doveva cambiare:
+  - le autorizzazioni non si possono dare (sopra);
+  - i professionisti designati e la loro casella possono risultare registrati e non finire nella
+    bozza. Succede quando l'analisi mette quelle righe sotto una condizione della loro stessa
+    clausola («in caso di conferimento dell'incarico…»): la conferma implicita data dalla risposta
+    si perde al ricalcolo (`imply_label_receipts`). Condizione presente in 3 delle 5 run v6.1 di
+    Minervino (2, 3 e 5), tutte e tre senza esecutori. È emerso nella prima run reale con la
+    scheda; ora `imply_decided` ricrea la conferma a ogni ricalcolo.
+- **Misura (22 dicembre 2026, DeepSeek ufficiale, stesso copione):** una run per caso a flag
+  spento; a flag acceso la run dopo la correzione delle designazioni.
+
+  | | Minervino spento | Minervino acceso | Cesano spento | Cesano acceso |
+  |---|---|---|---|---|
+  | Turni dell'utente (bozza compresa) | 3 | 3 | 3 | 2 |
+  | Risposte valide rifiutate | 1 | 0 | 2 | 0 |
+  | Chiamate LLM nel dialogo | 11 | 0 | 9 | 0 |
+  | Attesa nel dialogo (s) | 35,5 | 6,4 | 12,8 | 1,1 |
+  | Campi compilati | 66 | 67 | 4 | 5 |
+  | Errati / indebiti | 3 / 0 | 3 / 0 | 0 / 0 | 0 / 0 |
+  | F1 | 0,947 | 0,955 | 0,471 | 0,556 |
+
+  L'attesa è quella delle risposte e della bozza; a flag spento si aggiunge il narratore, circa 5 s
+  a Minervino e 2 s a Cesano. Con una sola run per caso le differenze di campi e F1 rientrano
+  nella variabilità dell'analisi: il campo in più di Minervino e la casella in più di Cesano non
+  vengono dalla scheda. I 3 errati di Minervino sono i nomi designati, che il gold vuole con titolo
+  e prestazioni. La prima run di Minervino a flag acceso, prima della correzione, aveva perso
+  esecutori e casella (60 campi). Costo totale delle sei run: 0,74 $.
+- **Correzioni del 26 dicembre, dopo la prova dell'utente su Cesano.** Grafica confermata, domande
+  no. Un giro solo, senza regole legate a un modulo e senza toccare analisi, verifica e gold:
+  - *domande e clausola* (`compilation_card_text.py`): ogni domanda dice che cosa serve, a partire
+    dal tipo di dato e non dall'etichetta; la clausola mostra ogni spazio come `____` ed evidenzia
+    quello in questione. Prima due etichette divise solo da spazi finivano attaccate;
+  - *firmatario* (`compilation_card_signer.py`): persone delle fonti con un ruolo valido oggi, o
+    alla data indicata dall'utente, con ruolo e fonte, più «Altra persona»; nessuna preselezionata.
+    Dopo la scelta un solo riquadro mostra i dati che si scrivono, modificabili, e i campi senza
+    dato. Un valore lasciato com'è conserva la fonte; uno cambiato o aggiunto è USER;
+  - *alternative* (`compilation_card_options.py`): le opzioni di un gruppo sono una domanda sola. La
+    scelta decide anche le condizioni che dicono «questa opzione» e il dato documentato stampato
+    accanto. **Deroga a V14 e ADR-12, solo a flag acceso:** la scelta esplicita di quell'opzione,
+    che mostra il dato, vale come assenso. Se il testo dichiara o attesta qualcosa, l'assenso
+    separato resta;
+  - *«Autorizzi questa dichiarazione?»* compare solo per dichiarazioni e attestazioni, con la
+    clausola intera; le altre conferme chiedono se la voce vale;
+  - *data*: oggi è una proposta, scritta solo dopo la conferma;
+  - *contatore*: compilati, da decidere, lasciati vuoti dall'utente, senza dato nelle fonti, non
+    ancora chiesti; ogni campo sta in una voce sola. Le categorie di servizi mai chieste si offrono
+    in gruppi facoltativi a scelta multipla.
+- **Limite dell'analisi, al 26 dicembre.** Nella riga del firmatario di Cesano 7 dati su 15 (studio,
+  partita IVA, recapiti) esistono nelle fonti ma sono dell'azienda: l'analisi non li propone, o la
+  verifica del soggetto li respinge. La scheda li mostrava senza dato; ora li propone (regola 2).
+- **Misura del 26 dicembre (una run per caso, stesso copione, 0,26 $ in tutto):** a confronto con
+  la run a flag spento del 22 dicembre.
+
+  | | Minervino spento | Minervino acceso | Cesano spento | Cesano acceso |
+  |---|---|---|---|---|
+  | Precision | 0,955 | 0,940 | 1,000 | 1,000 |
+  | Recall | 0,940 | 0,940 | 0,308 | 0,385 |
+  | F1 | 0,947 | 0,940 | 0,471 | 0,556 |
+  | Errati / indebiti | 3 / 0 | 4 / 0 | 0 / 0 | 0 / 0 |
+  | Turni (bozza compresa) | 3 | 3 | 3 | 3 |
+  | Attesa nel dialogo (s) | 35,5 | 5,5 | 12,8 | 1,2 |
+
+  Con una run per caso le differenze di F1 rientrano nella variabilità dell'analisi. Il quarto
+  errato di Minervino è «ingegnere» con la minuscola, scritto dall'analisi; gli altri tre sono i nomi
+  designati, come prima. A Cesano un turno è un invio respinto per un errore dell'operatore
+  automatico (dati aggiuntivi su un sì/no), poi corretto nel laboratorio.
+- **Limite emerso nella misura.** Le sei forme di partecipazione di Cesano diventano una domanda
+  sola quando l'analisi le riconosce come gruppo: succede in 8 delle 19 run da v6 in poi. Quando
+  manca, la scheda chiede «Questa voce del modulo vale per voi?» per la sola opzione con un dato;
+  il sì scriveva la denominazione e non spuntava la casella. La causa resta nell'analisi; dal 28
+  dicembre il sì spunta anche la casella (regola 1).
+- **Due regole del 28 dicembre, decise dall'utente.** Solo a flag acceso, senza toccare analisi,
+  verifica delle fonti e gold, e senza riferimenti a un modulo:
+  1. *Voce con casella fuori da un gruppo riconosciuto* (`compilation_card_voices.py`). Una riga con
+     una sola casella, che non dichiara e non impegna, è una domanda sola. La scheda dice prima del
+     clic che cosa succede: «Sì: spunto «…» e scrivo …», «No: non spunto la casella e non scrivo
+     niente». Il Sì spunta la casella (USER, decisione ADR-26) e scrive il dato collegato, che resta
+     SOURCE. Ogni voce aspetta il proprio Sì: quello dato a un'altra voce della stessa società non
+     vale per lei. Con più Sì nello stesso elenco nulla si salva finché l'utente non conferma che
+     valgono insieme. Le dichiarazioni vere restano con la loro autorizzazione. Vale per la scheda:
+     un «sì» scritto in chat scrive il dato e non spunta la casella.
+  2. *Dati della società nella clausola del firmatario* (`compilation_card_company.py`). Se chi firma
+     agisce per la società, un solo riquadro propone i valori della società letti nelle fonti (sede o
+     studio, recapiti, partita IVA), modificabili e con la fonte. Si scrivono solo dopo il Sì: il
+     valore resta SOURCE, la conferma è USER, un valore corretto è USER. Mai nascita, residenza,
+     codice fiscale, albo o posizioni previdenziali; mai se chi firma agisce in proprio, se le fonti
+     nominano più società o se due fonti danno valori diversi. Se cambia il firmatario o la forma di
+     partecipazione, la conferma decade. Il rifiuto della verifica del soggetto resta nell'audit. La
+     conferma si dà solo dalla scheda, non dalla chat.
+- **Misura del 28 dicembre (una run per caso, commit `5e145d6`, 0,27 $ in tutto):**
+
+  | | Minervino acceso | Cesano acceso |
+  |---|---|---|
+  | Precision | 0,955 | 1,000 |
+  | Recall | 0,940 | 1,000 |
+  | F1 | 0,947 | 1,000 |
+  | Errati / indebiti | 3 / 0 | 0 / 0 |
+  | Turni (bozza compresa) | 3 | 2 |
+
+  Cesano ha tutti i 13 valori attesi: nessuno mancante. I 7 in più rispetto al 26 dicembre sono i
+  dati della società (regola 2); l'operatore automatico risponde Sì perché la richiesta dice di
+  usare i dati documentati. A Minervino gli errati sono i tre nomi designati, come prima, e manca la
+  provincia della sede. Una run per caso non misura la variabilità dell'analisi. In queste due run
+  l'analisi ha riconosciuto il gruppo, quindi la regola 1 non è scattata: l'ha verificata una
+  ripetizione senza modello su 13 analisi di Cesano già salvate. È scattata in 9; la bozza ha tutti
+  e 13 i valori in 11 casi, negli altri due mancano luogo e data di nascita del firmatario. Nessun
+  valore fuori da quelli attesi.
+- **Otto test browser fallivano già prima di v7** (al commit `9b775e4`, su desktop e mobile). Non
+  riguardano le schede e non sono stati corretti. Causa di ciascuno:
+
+  | Test | Causa |
+  |---|---|
+  | `ai-providers` (scelta del servizio) | Il finto server risponde `[]` anche alle impostazioni di ricerca: il pannello aggiunto dopo legge un campo che manca e la pagina cade |
+  | `ai-settings` (modelli e scelta del progetto) | Crea un progetto sul backend vero: senza backend acceso si ferma; con uno isolato passa |
+  | `compilation-clarifications` (chiarimenti raggruppati) | Cerca il riquadro `.compilation-question`, tolto il 10 ottobre quando le domande sono passate nella chat |
+  | `visual`: flusso del progetto | Vuole i progetti dimostrativi del backend e poi il vecchio testo d'aiuto della chat, cambiato il 7 ottobre |
+  | `visual`: fonti Markdown nel contesto | Si aspetta il limite di 4000 caratteri nel campo della chat, tolto il 14 dicembre |
+  | `visual`: eliminazione del progetto | Apre un progetto dimostrativo del backend vero: con un backend isolato passa |
+  | `visual`: revisione del documento | Come sopra: passa con i dati dimostrativi |
+  | `visual`: conversazione senza fonti | Cerca la chat con il vecchio testo d'aiuto, cambiato il 7 ottobre |
+- **Unione in `v6` (28 dicembre 2026, tag `v7`).** Questa decisione era l'ADR-29 del branch
+  `v7-dialogo`; quel numero in `v6` è delle ricevute implicate, quindi è diventata ADR-30.
+  `v7-dialogo` partiva da v6.0.1 (motore v6.1), `v6` ha il profilo `sezioni-2026-12-17` (v6.2):
+  il tag `v7` unisce i due e il percorso delle schede usa ora lo stesso passaggio delle ricevute
+  implicate dell'ADR-29 (`imply_all`). Le run del 22, 26 e 28 dicembre sono state fatte **prima**
+  dell'unione, sul motore v6.1: non misurano il tag `v7`, che è verificato solo dai test.
+- **Stato:** in vigore dal tag `v7`, acceso di default. Le valutazioni della tesi restano riferite
+  al tag `v6-finale`.
 
 ### Decisioni minori
 

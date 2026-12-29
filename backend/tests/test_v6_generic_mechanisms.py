@@ -302,6 +302,36 @@ def test_a_rejected_person_fact_is_regrounded_on_the_card_of_the_role_holder():
     assert role_holder_pass(data, audit, fields, {1: PROSE, 2: TABLE}) == 0
 
 
+def test_a_card_regrounded_field_does_not_break_the_factual_recovery_count():
+    """v6.0.1: the card marker of the role-holder pass has no check result.
+
+    reuse_selected_person runs role_holder_pass and then recover on the same fields. The
+    marker {"validation_errors": [...]} left in subject_binding by the card path (ADR-22) made
+    the binding_checks count raise KeyError: 'result' and stopped the session.
+    """
+    from app.compilation_factual_recovery import recover
+    from app.compilation_source_reuse import role_holder_pass
+
+    data, audit, fields = _role_session("Direttore tecnico:", "Paolo Neri", False)
+    audit["facts"]["f1"].update(value="NREPLA80B12F205Z", validation="REJECTED",
+                                validation_errors=["Estratto/valore non presente nella SOURCE"])
+    fields["n.s0"]["validation_errors"] = ["Fatto SOURCE assente o rifiutato"]
+    assert role_holder_pass(data, audit, fields, {2: TABLE}) == 1
+    regrounded = fields["n.s0"]
+    assert "result" not in regrounded["subject_binding"]  # the shape that broke the count
+    data.update(backend_revision=13, writable_ids=["n.s0"])
+    data["catalog"]["blocks"][0]["id"] = "b"
+    for candidate in data["catalog"]["candidates"].values():
+        candidate["location"] = {"block_id": "b"}
+    audit.update(version=12, fields=[regrounded], bindings={})
+    result = recover(data, audit, {}, "prova", {2: TABLE})
+    assert result["binding_checks"] == {}
+    assert result["factual_recovery"]["fields"] == {}
+    kept = result["fields"][0]
+    assert kept["proposed_value"] == "NREPLA80B12F205Z"
+    assert kept["proposal_grounding"] == "GROUNDED_PROPOSAL"
+
+
 def test_the_narrator_singular_slot_key_is_the_only_repair():
     from app.compilation_global_dialogue import singular_slots
 

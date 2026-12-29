@@ -80,11 +80,14 @@ def requirements(data):
                     "marked_clause": clause}
                 result.append(_requirement(scope, clause, values))
     if data.get("option_authorization_revision") == 1:
+        from app.compilation_card_options import authorized_by_choice
         from app.compilation_option_regions import option_regions
 
         # V14: a value printed under an option needs assent to the WHOLE clause.
         # Branch, condition or checkbox selections never satisfy this requirement.
         for region in option_regions(catalog):
+            if authorized_by_choice(data, region):
+                continue  # v7 (ADR-30): the USER chose this very option, which states nothing.
             values = _values(data, region["field_ids"], users, fields)
             if not values:
                 continue

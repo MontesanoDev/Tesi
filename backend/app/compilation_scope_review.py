@@ -28,11 +28,13 @@ def session_data(session):
 def derived_targets(data):
     """The same fallback FORM targets the guard sees as the backend-owned question and later
     SOURCE derivation, including when the model omitted the name field."""
+    from app import compilation_card_signer
     from app import compilation_place_date as place_date
     from app.compilation_source_reuse import signatory_fields
     from app.compilation_user_extraction import target_fields
 
-    return {**signatory_fields(data), **target_fields(data), **place_date.target_fields(data)}
+    return {**signatory_fields(data), **target_fields(data), **place_date.target_fields(data),
+            **compilation_card_signer.target_fields(data)}
 
 
 def target(data, key, field_ids, user_conditions=None, *, derived=None):

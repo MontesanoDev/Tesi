@@ -77,6 +77,7 @@ REPLY = {"slot": 1, "action": "VALUE", "value": "Ada Neri",
          "user_quote": "La firmataria è Ada Neri."}
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_one_message_answers_the_question_and_gives_another_destination(
     api, provider, monkeypatch,
@@ -95,6 +96,7 @@ async def test_one_message_answers_the_question_and_gives_another_destination(
     assert "field:" + signer["field_ids"][0] in d["answers"]
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_each_part_has_its_own_verdict_a_refused_edit_leaves_the_answer_standing(
     api, provider, monkeypatch,
@@ -111,6 +113,7 @@ async def test_each_part_has_its_own_verdict_a_refused_edit_leaves_the_answer_st
     assert values(s)[signer["field_ids"][0]]["value"] == "Ada Neri"
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_reply_on_a_slot_that_does_not_exist_is_repaired_once_then_reported(
     api, provider, monkeypatch,
@@ -139,6 +142,7 @@ def test_a_long_turn_keeps_answers_and_writes_and_reports_only_what_is_left_out(
     assert fit_turn_parts([reply] * 4, edits)[0] == []
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_turn_with_too_many_parts_is_not_lost_and_says_what_it_did_not_record(
     api, provider, monkeypatch,
@@ -186,6 +190,7 @@ def test_only_a_reply_repeating_an_edit_goes():
     assert without_repeated_edits([yes, name], [skipped]) == [yes, name]
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_a_name_repeated_on_the_slot_does_not_cancel_the_confirmation(
     api, provider, monkeypatch,

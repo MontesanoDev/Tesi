@@ -24,7 +24,7 @@ def _accepted(condition, receipt):
         and receipt.get("applies") is True
         and receipt.get("question")
         and receipt.get("user_quote")
-        and (receipt.get("ambiguity_check") == "SEMANTIC_GUARD"
+        and (receipt.get("ambiguity_check") in {"SEMANTIC_GUARD", "STRUCTURED_ANSWER"}
              or not has_user_alternatives(receipt['user_quote']))
     )
 

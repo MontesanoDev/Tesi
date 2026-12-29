@@ -166,8 +166,89 @@ export interface CompilationSessionField {
   requirement: { name: string; person_role: string; form_quote: string } | null
 }
 
+export interface CardSource { nome: string; citazione: string }
+
+export interface CardField {
+  id: string
+  etichetta: string
+  valore: string | null
+  fonte: CardSource | null
+  alternative?: string[]
+  // Only in the box of the signer: the sources have no value, or one that is not this person's.
+  motivo?: 'assente' | 'scartato' | 'societa'
+}
+
+export interface CardOption {
+  id: string
+  etichetta: string
+  fonte?: CardSource | null
+  disponibile?: boolean
+  // A person: the role, and what is written for them.
+  dettaglio?: string
+  valori?: Record<string, { valore: string; fonte: CardSource | null }>
+  // An option of the FORM: the documented data printed beside it, and its indentation.
+  dati?: CardField[]
+  livello?: number
+}
+
+export interface CardBox { id: string; etichetta: string }
+
+export interface CardQuestion {
+  id: string
+  tipo: 'si_no' | 'scelta_singola' | 'scelta_multipla' | 'testo' | 'data' | 'persona' | 'dati'
+  argomento: string
+  etichetta: string
+  clausola: string
+  // Which of the ____ of the clause the question is about.
+  spazi: number[]
+  opzioni: CardOption[]
+  // The box that a yes ticks, when the question is about one voice of the FORM.
+  casella?: CardBox
+  campi: CardField[]
+  proposto: { valore: string; fonte: CardSource | null; etichetta?: string } | null
+  dichiarazione: boolean
+  nota: string
+  sblocca: number
+}
+
+export interface CardGivenAnswer {
+  id: string
+  etichetta: string
+  clausola: string
+  argomento: string
+  risposta: string
+  origine: 'richiesta' | 'scheda' | 'chat'
+  domanda: CardQuestion | null
+  scelta?: { id_opzione?: string | null; valore?: string | null; campi?: Record<string, string> | null } | null
+}
+
+export interface CompilationCardsState {
+  domande: CardQuestion[]
+  altre: number
+  facoltative: CardQuestion[]
+  argomenti: Record<string, string>
+  risposte: CardGivenAnswer[]
+  avanzamento: { compilati: number; da_decidere: number; a_mano: number; lasciati_vuoti: number
+    senza_dato: number; non_chiesti: number; totale: number }
+  nuovi: CardField[]
+}
+
+export interface CardAnswer {
+  id_domanda: string
+  id_opzione?: string
+  id_opzioni?: string[]
+  valore?: string
+  campi?: Record<string, string>
+  // The other boxes of the same list that the USER confirmed to be true as well.
+  conferma?: string[]
+}
+
+export interface CardAnswerError { id_domanda: string; errore: string; da_confermare?: CardBox[] }
+
 export interface CompilationSession extends CompilationSessionSummary {
   global_compilation?: {
+    // v7: open questions as structured data, only for sessions created with cards.
+    schede?: CompilationCardsState | null
     dialogue?: {
       phase: 'PENDING' | 'READY'; message?: string; user_turns?: number
       // Full FORM text of a question, kept out of the message and shown on request.

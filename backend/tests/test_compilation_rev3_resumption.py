@@ -216,6 +216,7 @@ def replace_answer(session, key, record):
         return sessions.save_state(db, row, state, "test_revocation")
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 @pytest.mark.parametrize("change", ["revoked", "condition_changed"])
 async def test_5b_a_revoked_or_changed_decision_blocks_only_its_dependent_writes(
@@ -336,6 +337,7 @@ async def test_8_exhausted_retries_leave_independent_segments_valid(api, provide
 # 9-10: narrator recovery and safe partial export.
 
 
+@pytest.mark.one_question
 @pytest.mark.anyio
 async def test_9_narrator_failing_twice_then_only_the_summary_is_resumed(
     api, provider, monkeypatch,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { api } from '../api'
-import type { CompilationFieldInput, CompilationSession } from '../types'
+import type { CardAnswer, CardAnswerError, CompilationFieldInput, CompilationSession } from '../types'
 
 interface State {
   key: string
@@ -119,8 +119,29 @@ export function useCompilationSession(projectId?: string, conversationId?: strin
       undefined, signal, true))
   }, [projectId, conversationId, current.session, current.busy, current.loading, current.error, suspended, run])
 
+  // Refused answers are the USER's to correct: not an interrupted operation, nothing was stored.
+  async function answerCards(answers: CardAnswer[]) {
+    const session = current.session
+    if (!projectId || !session) return { saved: false, refused: [] as CardAnswerError[] }
+    let refused: CardAnswerError[] = []
+    const result = await run(async (signal) => {
+      try {
+        return await api.answerCompilationCards(projectId, session.id, session.version, answers, signal)
+      } catch (reason) {
+        const found = (reason as { answers?: CardAnswerError[] } | null)?.answers
+        if (!found) throw reason
+        refused = found
+        return session
+      }
+    })
+    return { saved: Boolean(result) && refused.length === 0, refused }
+  }
+
   return {
     ...current,
+    answerCards,
+    draftCards: () => current.session
+      ? run((signal) => api.draftCompilationCards(projectId!, current.session!.id, current.session!.version, signal)) : Promise.resolve(null),
     processing,
     // The ref also closes the gap before React renders a newly started operation.
     isProcessing: () => processing || Boolean(operation.current),

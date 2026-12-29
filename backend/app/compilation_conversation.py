@@ -610,16 +610,22 @@ def branch_choice_unlocks(data, q):
     return len(settled)
 
 
+def useful_questions(data, pool):
+    """The questions whose answer changes the document, never every empty destination."""
+    requested = set(data.get("dialogue", {}).get("requested_keys", []))
+    pending = set(data.get("dialogue", {}).get("extraction_pending", {}))
+    return [q for q in pool if q["key"] in requested or q.get("retry") or
+            q.get("documented") or q.get("documented_alternatives") or
+            q.get("subject_uncertain") or
+            q.get("form_owned") and q["kind"] == "value" or
+            set(q.get("field_ids", [])) & pending or
+            branch_choice_unlocks(data, q) >= MIN_BRANCH_UNLOCKS]
+
+
 def selective_pool(data, pool):
     """One useful next question, no questionnaire over every empty destination."""
     requested = set(data.get("dialogue", {}).get("requested_keys", []))
-    pending = set(data.get("dialogue", {}).get("extraction_pending", {}))
-    useful = [q for q in pool if q["key"] in requested or q.get("retry") or
-              q.get("documented") or q.get("documented_alternatives") or
-              q.get("subject_uncertain") or
-              q.get("form_owned") and q["kind"] == "value" or
-              set(q.get("field_ids", [])) & pending or
-              branch_choice_unlocks(data, q) >= MIN_BRANCH_UNLOCKS]
+    useful = useful_questions(data, pool)
     # What the answer unlocks comes first: a signatory name opens a whole personal block.
     members = person_groups(data) if data.get("conversation_turn_revision") == 1 else {}
 

@@ -8,10 +8,12 @@ from starlette.concurrency import run_in_threadpool
 from app import compilation_sessions as sessions
 from app.ai_profiles import ProfileError, project_ai_context
 from app.compilation_session_models import (
+    CardAnswersRequest,
     CreateSession,
     FinalizeRequest,
     GlobalDraftRequest,
     ResolveRequest,
+    RevisionRequest,
     UpdateFields,
 )
 from app.compilation_session_resolution import (
@@ -119,6 +121,24 @@ async def global_draft(project_id: str, session_id: str, body: GlobalDraftReques
 
     with api_errors():
         return await run_in_threadpool(generate_draft, project_id, session_id, body)
+
+
+@router.post("/{session_id}/risposte")
+def card_answers(project_id: str, session_id: str, body: CardAnswersRequest) -> dict:
+    """v7: every answer of the card in one submission, without a model call."""
+    from app.compilation_cards import apply_cards
+
+    with api_errors():
+        return apply_cards(project_id, session_id, body.version, body.risposte)
+
+
+@router.post("/{session_id}/bozza")
+def card_draft(project_id: str, session_id: str, body: RevisionRequest) -> dict:
+    """v7: the draft of what is verified so far, chosen by the backend, always available."""
+    from app.compilation_cards import draft
+
+    with api_errors():
+        return draft(project_id, session_id, body.version)
 
 
 @router.get("/{session_id}/global-report")

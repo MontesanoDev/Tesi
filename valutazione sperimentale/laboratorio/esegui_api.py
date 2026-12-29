@@ -54,6 +54,10 @@ sys.path.insert(0, str(CARTELLA))
 
 from valutatore.caso import carica  # noqa: E402
 
+# Questo operatore risponde a una domanda alla volta: dal tag v7 le schede sono il dialogo
+# predefinito dell'app e vanno spente. `esegui_schede.py` le riaccende.
+os.environ["MAPI_DIALOGO_A_SCHEDE"] = "0"
+
 # Tariffe DeepSeek per milione di token, fascia di punta (stima prudente, dicembre 2026).
 TARIFFE = {"input_miss": 0.30, "input_hit": 0.006, "output": 1.20}
 FINALI = {"FAILED"}

@@ -27,6 +27,7 @@ import { readChatDraft, saveChatDraft, sameMessage,
   type ChatSubmission, type RecoverableMessage } from '../chatMessageRecovery'
 import { AppShell } from '../components/AppShell'
 import { AssistantMessage } from '../components/AssistantMessage'
+import { CompilationCard } from '../components/CompilationCard'
 import { CompilationDraftCard } from '../components/CompilationDraftCard'
 import { draftsOfConversation, type CompilationDraft } from '../compilationDrafts'
 import { CompilationReply } from '../components/CompilationReply'
@@ -186,6 +187,7 @@ export function ProjectWorkspacePage() {
     searching || conversationLoading || changingModel, answerRequest)
   // A freshly created chat must finish navigation before it can accept another mutation.
   const activeSession = compilation.session?.conversation_id === conversationId ? compilation.session : null
+  const hasCards = Boolean(activeSession?.global_compilation?.schede)
   const hasConversation = turns.length > 0 || Boolean(activeSession)
   const sessionStateUnavailable = Boolean(conversationId && compilation.error && !compilation.session)
   const composerRef = useDismissibleMenu<HTMLFormElement>(Boolean(mention), () => setMention(null))
@@ -322,12 +324,16 @@ export function ProjectWorkspacePage() {
     const thread = chatThread.current
     if (!thread || !stickToBottom.current) return
     const frame = requestAnimationFrame(() => {
-      thread.scrollTo({ top: thread.scrollHeight,
+      // A card taller than the page is read from its first question, not from its last button.
+      const card = thread.querySelector('.compilation-card')
+      const start = card ? thread.scrollTop + card.getBoundingClientRect().top
+        - thread.getBoundingClientRect().top - 120 : thread.scrollHeight
+      thread.scrollTo({ top: Math.min(start, thread.scrollHeight),
         behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
     })
     return () => cancelAnimationFrame(frame)
   }, [turns, activeSession?.chat?.question?.message, activeSession?.status,
-      activeSession?.last_generation?.id])
+      activeSession?.last_generation?.id, hasCards])
 
   useLayoutEffect(() => {
     const input = composerInput.current
@@ -563,10 +569,15 @@ export function ProjectWorkspacePage() {
       />
   ) : awaitingSession ? <></> : null
   const conversationDrafts = draftsOfConversation(activeSession, turns)
+  const cards = activeSession && hasCards && !activeSession.chat?.paused ? activeSession : null
   const draftCard = (draft?: CompilationDraft) => (draft && activeSession
     ? <CompilationDraftCard session={activeSession} draft={draft}
       locked={sessionProcessing || searching || changingModel}
       onRequestDraft={() => {
+        if (cards) {
+          void compilation.draftCards()
+          return
+        }
         setPrompt('Genera una nuova bozza parziale con i dati verificati.')
         composerInput.current?.focus()
       }} /> : null)
@@ -771,11 +782,15 @@ export function ProjectWorkspacePage() {
                     {draftCard(conversationDrafts.byTurn.get(turn.id))}
                   </div>
                 ))}
-                {conversationDrafts.unclaimed.map((draft) => <div key={draft.id}>{draftCard(draft)}</div>)}
+                {/* «Scarica bozza» exports without a message: only its latest file is listed. */}
+                {conversationDrafts.unclaimed.slice(cards ? -1 : 0).map((draft) => <div key={draft.id}>{draftCard(draft)}</div>)}
                 {!turns.length && sessionMessage && <AssistantMessage id="recovered-answer"
                   busy={sessionProcessing} activity={compilationActivity}>
                   {sessionMessage}
                 </AssistantMessage>}
+                {cards && <CompilationCard key={cards.id} session={cards}
+                  locked={sessionProcessing || searching || changingModel}
+                  onAnswer={compilation.answerCards} onDraft={compilation.draftCards} />}
               </div>
               {composer}
             </>

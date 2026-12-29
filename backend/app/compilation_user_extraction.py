@@ -54,6 +54,12 @@ def simple_name(value):
 def groups(data):
     if not enabled(data):
         return []
+    from app.compilation_cards import form_fact
+
+    return form_fact(data, "people", _read_groups)
+
+
+def _read_groups(data):
     from app.compilation_signatory_form import signatory_groups
 
     result = signatory_groups(data["catalog"])

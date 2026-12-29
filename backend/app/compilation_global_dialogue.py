@@ -700,6 +700,9 @@ def question_pool(data, *, selective=False, all_targets=False):
                     if cid in set(dialogue.get("held_candidate_ids", []))
                     and (r.get("resolution") or {}).get("kind") == "selection"
                     } if data.get("hold_resolution_revision") == 1 else set()
+    from app.compilation_card_options import asked_by_choice
+    from app.compilation_cards import enabled as cards_enabled
+
     for key, group in audit.get("choice_groups", {}).items():
         # The FORM capacity region (unknown cardinality) is asked only under the
         # accepted conditions that make one of its options applicable.
@@ -717,13 +720,14 @@ def question_pool(data, *, selective=False, all_targets=False):
             set(group["conditions"]) | {
                 c for f in audit.get("fields", []) if f.get("choice_group_id") == key
                 for c in f.get("conditions", [])})
+        conditions -= asked_by_choice(data, key)  # v7: «this option» is what the choice says.
         if any(audit.get("conditions", {}).get(c, {}).get("result", "unknown") != "true"
                and answers.get("condition:" + c, {}).get("applies") is not True
                for c in conditions):
             continue
         # A documented selection is not asked again, unless the narrator held its options:
         # then the explicit choice is the only way to settle the hold (E2E compilazione).
-        if "choice:" + key not in held_choices and any(
+        if "choice:" + key not in held_choices and not cards_enabled(data) and any(
                 f.get("choice_group_id") == key and
                 f.get("proposed_value", f.get("value")) is True and (
                     f["validation"] == "GROUNDED_PROPOSAL" or
@@ -2383,6 +2387,10 @@ def _narration_usage(usages):
 
 async def narrate(data, folder):
     """Candidate-only bounded retry; a failed narration never supplies review receipts."""
+    from app import compilation_cards
+
+    if compilation_cards.enabled(data) and compilation_cards.reviewed(data):
+        return compilation_cards.present(data)  # v7: nothing left for the model to review.
     if narration_attempt_limit(data) == 1:
         return await _narrate_once(data, folder)
     from app.compilation_global_sessions import _save
@@ -2407,6 +2415,8 @@ async def narrate(data, folder):
                                 for f in _review_candidates(data)
                                 if f["candidate_id"] not in result.get(
                                     "reviewed_candidate_fingerprints", {})]})
+    if compilation_cards.enabled(data) and result.get("phase") == "READY":
+        result = compilation_cards.present(data, result, first=True)
     _save(folder / "dialogue" / ("recovery-" + uuid4().hex + ".json"), result,
           get_ai_settings().api_key)
     return result
@@ -2444,6 +2454,9 @@ async def refresh_dialogue(project_id, session_id, version):
             db.execute("BEGIN IMMEDIATE")
             row, state = _row_state(db, project_id, session_id, claimed_version, allow_busy=True)
             state["global_compilation"]["dialogue"] = dialogue
+            from app import compilation_cards
+
+            compilation_cards.opened(db, row, state)  # v7: nothing without the session flag.
             state.update(status="WAITING_FOR_USER", lease_until=None)
             return sessions.save_state(db, row, state, "global_dialogue_complete")
 
@@ -2485,7 +2498,8 @@ def kept_decision(data, slot, reply, answers):
 
 def apply_replies(project_id, session_id, version, replies, message, unaccepted_slots=(),
                   scope_verifications=None, unaccepted_reasons=None, value_extractions=(),
-                  addressed_keys=(), addressed_from=1, ignored_quotes=(), earlier_turn=None):
+                  addressed_keys=(), addressed_from=1, ignored_quotes=(), earlier_turn=None,
+                  cards=None):
     from app.compilation_chat import (
         contains_span,
         has_user_alternatives,
@@ -2503,8 +2517,11 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
         if data["paused"] or dialogue.get("phase") != "READY":
             raise HTTPException(409, "Rileggi la domanda corrente prima di rispondere")
         slots = {s["slot"]: s for s in (dialogue.get("question") or {}).get("slots", [])}
+        from app import compilation_cards
         from app import compilation_conversation as conversation
 
+        if cards is not None:  # v7: structured answers, validated all together or not at all.
+            slots, replies, message = compilation_cards.prepare(db, row, state, cards)
         if addressed_keys:
             available = {q["key"]: q for q in conversation.targets(data)}
             if (len(set(addressed_keys)) != len(addressed_keys) or len(addressed_keys) > 4
@@ -2526,6 +2543,9 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
         from app import compilation_place_date as place_date
 
         fields.update(place_date.target_fields(data))
+        from app import compilation_card_signer
+
+        fields.update(compilation_card_signer.target_fields(data))  # v7: the box of the signer.
         name_ids = {g["name_id"] for g in extraction.groups(data)}
         if extraction.enabled(data):
             dialogue["latest_extraction_issues"] = []
@@ -2537,6 +2557,8 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
         guarded = data.get("dialogue_revision") == 1
 
         def alternatives(reply, value=None):
+            if cards is not None:
+                return False  # An option chosen or a value typed in its own field is one answer.
             if not guarded:
                 return has_user_alternatives(reply.user_quote)
             return hedged(reply.user_quote) or (
@@ -2572,6 +2594,7 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                           "provenance": "USER", "label": slot["label"]}
                 if guarded:
                     record["ambiguity_check"] = "SEMANTIC_GUARD"
+                record.update(slot.get("card") or {})
                 from app.compilation_scope_review import enabled, scope_receipt
 
                 if slot.get("direct_instruction"):
@@ -2581,7 +2604,8 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
 
                 if enabled(data) and reply.action in {"VALUE", "CONDITION_TRUE", "CONDITION_FALSE"}:
                     scope = scope_receipt(data, slot["key"], slot["field_ids"], checked_reply)
-                    if (scope_verifications or {}).get(reply.slot) != scope["scope_validation"]:
+                    if cards is None and (scope_verifications or {}).get(
+                            reply.slot) != scope["scope_validation"]:
                         raise ValueError("Ambito FORM della risposta USER non verificato")
                     if reply is not checked_reply:
                         # v6: the guard checked the stitched quote; the receipt stores the
@@ -2740,7 +2764,7 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                                      "form_clause": f"i dati collegati a «{refusal_label(slot)}»"})
                     changed = True
                     continue
-                if kept_decision(data, slot, reply, answers):
+                if cards is None and kept_decision(data, slot, reply, answers):
                     # A generic deferral neither replaces nor archives an explicit decision
                     # (real run of 11 December 2026: «non fornisco altre scelte» superseded the
                     # choice already stated in the request). A refusal or a new answer does.
@@ -2760,6 +2784,8 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
             except ValueError as exc:
                 errors.append(reply.slot)
                 refused[reply.slot] = str(exc)
+        if cards is not None and errors:
+            compilation_cards.refused(slots, refused)
         from app.compilation_reply_guard import REASON_TEXT
 
         # Why each reply was not used: the guard's verdict code or the backend check, so that
@@ -2835,6 +2861,9 @@ def apply_replies(project_id, session_id, version, replies, message, unaccepted_
                 data["answered_after_turn"] = db.execute(
                     "SELECT MAX(id) FROM conversation_turns WHERE conversation_id=?",
                     (row["conversation_id"],)).fetchone()[0]
+        if compilation_cards.enabled(data):
+            compilation_cards.finish(db, row, state, changed=changed, accepted=accepted)
+        elif changed:
             from app.compilation_global_sessions import refreshed_audit
             from app.compilation_source_reuse import source_reuse_requested
 

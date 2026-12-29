@@ -136,7 +136,16 @@ def new_session_flags():
         return historical_flags()
     if profile in PREVIOUS:
         return {**PREVIOUS[profile], "compilation_profile": profile}
-    return {**SECTIONS, "compilation_profile": PROFILE_NAME}
+    return {**SECTIONS, "compilation_profile": PROFILE_NAME, **card_flags()}
+
+
+def card_flags():
+    """v7: structured cards (compilation_cards.py), the ordinary dialogue since the tag v7.
+    MAPI_DIALOGO_A_SCHEDE=0 brings back one question at a time (measurements of v6). The
+    analysis profile keeps its name and revisions: only the dialogue changes."""
+    from app.compilation_cards import ENVIRONMENT, FLAG
+
+    return {} if os.environ.get(ENVIRONMENT, "1").strip() == "0" else {FLAG: 1}
 
 
 def historical_flags():

@@ -19,6 +19,7 @@ import httpx
 from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
+from app import compilation_cards as cards
 from app import compilation_sessions as sessions
 from app.compilation_catalog import build_compilation_catalog
 from app.compilation_global import (
@@ -199,6 +200,9 @@ def session_payload(row, state):
                             f"{row['id']}/global-report" if audit else None))
     dialogue = data.get("dialogue") or {}
     view["dialogue"] = {**dialogue, "user_values": effective_user_values(data)}
+    if cards.enabled(data):
+        shown = view["dialogue"].pop("schede", None)
+        view["schede"] = shown if dialogue.get("phase") == "READY" else None
     if audit.get("version") == 12 and "reviewed_candidate_fingerprints" in dialogue:
         from app.compilation_global_dialogue import reviewed_candidates
 
@@ -815,6 +819,9 @@ def _complete(project_id, session_id, version, raw, audit, metadata):
             raise HTTPException(409, "Le fonti sono cambiate durante l'analisi: "
                                 "riprova esplicitamente")
         state["global_compilation"].update(phase="REVIEW", audit=audit, **metadata)
+        from app import compilation_cards
+
+        compilation_cards.opened(db, row, state)  # v7: nothing without the session flag.
         state.update(status="WAITING_FOR_USER", lease_until=None, last_error=None)
         return sessions.save_state(db, row, state, "global_analysis_complete")
 
@@ -896,7 +903,7 @@ async def resolve_global(project_id, session_id, version, field_ids=None):
                          "identifier_type_revision", "role_proof_revision",
                          "conversation_turn_revision", "checkbox_policy_revision",
                          "dialogue_state_revision", "export_completeness_revision",
-                         "generic_revision"):
+                         "generic_revision", "dialogo_a_schede"):
             if revision in claimed["global_compilation"]:
                 effective_data[revision] = claimed["global_compilation"][revision]
             else:
@@ -1017,7 +1024,8 @@ def append_dialogue_notice(project_id, session_id, version, notice):
         db.execute("BEGIN IMMEDIATE")
         row, state = _row_state(db, project_id, session_id, version)
         dialogue = state["global_compilation"].get("dialogue") or {}
-        dialogue["message"] = f"{dialogue.get('message') or ''}\n\n{notice}".strip()
+        dialogue["message"] = (notice if cards.enabled(state["global_compilation"]) else
+                               f"{dialogue.get('message') or ''}\n\n{notice}".strip())
         return sessions.save_state(db, row, state, "dialogue_unrouted_notice")
 
 
@@ -1075,9 +1083,11 @@ async def answer_with_rest(project_id, conversation_id, decision, session, messa
               + ". Se ti serve, indicala di nuovo riferendola a un campo del modulo.")
     current = await run_in_threadpool(sessions.get_session, project_id, session["id"])
     current = await _settled(project_id, current)
+    if cards.enabled(data):
+        text, notice = "", cards.unrouted_notice(current["global_compilation"], rest)
     await run_in_threadpool(append_dialogue_notice, project_id, session["id"], current["version"],
                             notice)
-    return f"{text}\n\n{notice}", command
+    return f"{text}\n\n{notice}".strip(), command
 
 
 async def answer_then_finish(project_id, conversation_id, decision, session, message,
@@ -1107,6 +1117,8 @@ async def answer_then_finish(project_id, conversation_id, decision, session, mes
     finish = ChatDecision(action="compilation_control", answer="", target="form", queries=[],
                           control=ChatControl(kind="finish", user_quote=message))
     exported, outcome = await handle_chat_action(current, finish, current["version"], message)
+    if cards.enabled(current["global_compilation"]):
+        return exported, outcome
     return continuation_receipt(dialogue) + "\n\n" + exported, outcome
 
 
@@ -1180,8 +1192,9 @@ def refreshed_audit(db, row, state):
     from app.compilation_user_decisions import restore_fields as decided
     from app.compilation_user_extraction import restore_fields
 
-    return decided(data, place_date.restore_fields(data, restore_fields(data, reconcile_branches(
-        {**data, "audit": reused}, layout, row["project_id"], sources))))
+    branches = reconcile_branches({**data, "audit": reused}, layout, row["project_id"], sources)
+    return decided(data, place_date.restore_fields(data, restore_fields(data, cards.form_fields(
+        data, branches, layout, row["project_id"], sources))))
 
 
 def _selected(row, state, request, db):
@@ -1369,12 +1382,17 @@ def generate_draft(project_id, session_id, request):
             message += " " + doubts
     from app.compilation_global_dialogue import checkbox_review, checkbox_review_notice
 
+    box_notice = ""
     boxes = checkbox_review(state["global_compilation"], checkbox_values, cleared, kept_marks)
     if boxes and (box_notice := checkbox_review_notice(boxes)):
         message += " " + box_notice
     checkbox_effects = [*checkbox_effects, *(
         {"candidate_id": cid, "value": False, "effect": "unconfirmed_initial_mark_cleared",
          "provenance": "BACKEND"} for cid in sorted(cleared))]
+    if cards.enabled(state["global_compilation"]):
+        # v7: two plain sentences in the chat, every detail in the report.
+        report_notes.extend(text for text in (notice, box_notice) if text)
+        message = cards.draft_message(written_count)
     from app.compilation_field_outcomes import field_outcomes
 
     outcomes = field_outcomes(state["global_compilation"],
@@ -1423,8 +1441,8 @@ def generate_draft(project_id, session_id, request):
                     {k: earlier.get(k) for k in ("id", "created_at", "session_version")})
         latest["global_compilation"]["last_review"] = report["user_review"]
         if latest["global_compilation"].get("dialogue"):
-            latest["global_compilation"]["dialogue"].update(phase="READY", question=None,
-                message=message)
+            latest["global_compilation"]["dialogue"].update(phase="READY", message=message, **(
+                {} if cards.enabled(latest["global_compilation"]) else {"question": None}))
             if latest["global_compilation"].get("export_completeness_revision") == 1:
                 # What this file now contains is no longer news: a later resume must not repeat
                 # that the file already exported lacks it.
